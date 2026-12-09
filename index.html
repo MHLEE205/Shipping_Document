@@ -729,15 +729,31 @@ const D03_AUTO=(function(){
     return {parent:p};
   }catch(e){ return null; }
 })();
+/* v4.19 (R35 · 決定 #42 · #44): 書類ツール (D-00) の FD タブの中 (?iv=… · 同じ出所の画面の中で開いた時だけ) — ログイン = 親画面 · Invoice 番号を受け取って 検索 (COMPASS は読むだけ) · 生成は担当が押す。単独で開いた時 · ?auto=1 は 今までと同じ */
+const D03_EMBED=(function(){
+  try{
+    const q=new URLSearchParams(location.search);
+    if(q.get('auto')==='1') return null;
+    const iv=String(q.get('iv')||'').trim().toUpperCase();
+    if(!/^[A-Z0-9][A-Z0-9-]{3,30}$/.test(iv)) return null;
+    if(window.parent===window) return null;
+    const p=window.parent;                       // 違う出所なら ここで例外 → 今までと同じ
+    if(!p.LEENAI||!p.LEENAI.auth||!p.LEENAI.user) return null;
+    return {parent:p, iv:iv};
+  }catch(e){ return null; }
+})();
 if(D03_AUTO){
   window.LEENAI=D03_AUTO.parent.LEENAI;          // 押した担当者のログインをそのまま使う (COMPASS は読むだけ)
   d03AutoBoot();
+}else if(D03_EMBED){
+  window.LEENAI=D03_EMBED.parent.LEENAI;         // v4.19: 書類ツールのログインをそのまま使う
+  document.addEventListener('DOMContentLoaded', d03EmbedBoot);
 }else{
 LEENAI.init({
   sys:'D-03',
   name:'通関書類 / FINAL DOCUMENT',
-  version:'4.18',
-  date:'2026-11-26',
+  version:'4.19',
+  date:'2026-12-09',
   desc:'COMPASS のデータから IV・PL・S/I と FD 証明書類を作成します',
   graphScopes:['Sites.ReadWrite.All'],   // v4.14: FD 文字版 (FD_DATA) を Invoice フォルダへ保存 (新規作成だけ · 上書き 0)
   onReady:startTool,
@@ -5977,7 +5993,7 @@ async function d03aRun(o){
     const buf=pdf.output('arraybuffer');
     const u8=new Uint8Array(buf);
     const nw=S.containers.reduce((a,c)=>a+(c.crcf9_n_w||0),0);
-    return {ok:true, version:'4.18', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
+    return {ok:true, version:'4.19', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
       picks:P, warnings:W, si_avail:avail,
       info:{buyer_id:(S.saleContract||{})._cr49f_buyer_id_value||'', consignee:d03aCompany(siIv.crcf9_consignee), terms:(S.saleContract||{}).cr49f_terms_conditions||'',
             lc:hasLc, region_pod:regionPod, n_ct:S.containers.length, nw_kg:nw,
@@ -6266,11 +6282,61 @@ function d03aTextLayerLines(pdf,pg,ox,wpt){
   });
   return cnt;
 }
+/* ══════════ v4.19 (R35): 書類ツールの中 (?iv=) — 受け取る · 知らせる · 読ませる だけ (書類の中身 · 判 · 保存 · 自動モードは 変えない) ══════════ */
+function d03eLines(el){
+  const L=[]; if(!el) return L;
+  const w=document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+  while((n=w.nextNode())){ const p=n.parentElement; if(p&&p.closest('.no-print,button,script,style,.d03e-mark')) continue;
+    const t=String(n.textContent||'').replace(/\s+/g,' ').trim(); if(t) L.push(t); }
+  return L;
+}
+function d03eHidden(el, stop){ for(let a=el; a&&a!==stop; a=a.parentElement){ if(a.style&&a.style.display==='none') return true; } return false; }
+/* 生成した書類の文字 (親の 「生成直後チェック」 が読む) — fd = FD タブ (IV · PL は FD の運賃設定 · 証明書) / tsukan = 通関書類タブ (IV · PL · S/I) */
+function d03eDocs(what){
+  const out=[];
+  if(what==='tsukan'){
+    [['IV','invoice'],['PL','pl'],['SI','si']].forEach(([k,id])=>{ const el=document.getElementById('doc-'+id);
+      if(el&&el.style.display!=='none'&&String(el.textContent||'').trim()) out.push({key:k, tab:'tsukan', lines:d03eLines(el)}); });
+    return out;
+  }
+  if(S.booking){ let b=[]; try{ b=fdDataIvPlBodies(); }catch(e){ b=[]; }
+    b.forEach(h=>{ const d=document.createElement('div'); d.innerHTML=h; const L=d03eLines(d), t=L.join(' ');
+      out.push({key:/PACKING LIST/i.test(t)?'PL':/COMMERCIAL INVOICE/i.test(t)?'IV':'IVPL', tab:'fd', lines:L}); }); }
+  FDDATA_TABS.forEach(id=>{
+    const tab=document.getElementById('tab-'+id); if(tab&&tab.style.display==='none') return;
+    const p=document.getElementById('panel-'+id); if(!p) return;
+    p.querySelectorAll('.cert-wrap, .ra-wrap .a4-page').forEach(el=>{
+      if(d03eHidden(el,p)||el.querySelector('.na-panel')||!String(el.textContent||'').trim()) return;
+      out.push({key:'CERT', tab:id, lines:d03eLines(el)});
+    });
+  });
+  return out;
+}
+/* 親が 「✗ n — 確認してから」 を 印刷 · 保存 ボタンの横に出す (止めない · 印刷には出ない) */
+function d03eMark(text){
+  document.querySelectorAll('.d03e-mark').forEach(e=>e.remove());
+  if(!text) return 0;
+  const host=[...document.querySelectorAll('#allDocActions, .doc-actions')];
+  host.forEach(h=>{ const s=document.createElement('span'); s.className='d03e-mark no-print'; s.textContent=String(text);
+    s.style.cssText='color:var(--danger,#c0392b);font-weight:700;font-size:12px;margin-left:8px;align-self:center;'; h.appendChild(s); });
+  return host.length;
+}
+function d03EmbedBoot(){
+  startTool();
+  const iv=D03_EMBED.iv, P=D03_EMBED.parent;
+  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.19'}})); }catch(e){} };
+  const wrap=(name,what)=>{ const f=window[name]; if(typeof f!=='function') return;
+    window[name]=function(){ const r=f.apply(this,arguments); Promise.resolve(r).then(()=>setTimeout(()=>tell(what),0),()=>{}); return r; }; };
+  wrap('renderAllDocs','tsukan'); wrap('buildAll','fd');
+  window.D03EMBED={version:'4.19', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
+  ['invoiceInput','ivInput'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=iv; });
+  setTimeout(()=>{ try{ searchInvoice(); }catch(e){} try{ loadInvoice(iv); }catch(e){} },0);   // 読むだけ (COMPASS GET) · 生成は担当が押す
+}
 function d03AutoBoot(){
   const u=LEENAI.user||{};
   S.signerName=u.email?(SIGNER_MAP[String(u.email).toLowerCase()]||'PARK'):'PARK';
   let chain=Promise.resolve();
-  window.D03AUTO={version:'4.18', ready:Promise.resolve(true),
+  window.D03AUTO={version:'4.19', ready:Promise.resolve(true),
     run:function(o){ const p=chain.then(()=>d03aRun(o)); chain=p.catch(()=>{}); return p; }};   // 1 件ずつ順番に
 }
 
