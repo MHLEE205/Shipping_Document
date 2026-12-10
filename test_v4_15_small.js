@@ -157,8 +157,8 @@ const msgOf=w=>w.document.getElementById('fdDataMsg').textContent;
 
   console.log('\n[5] 版 · 自動モード · 画面');
   { const js=lastJs(html);
-    ok('version 4.15 以上', /version:'4\.1[5-9]'/.test(js));
-    ok('FD_DATA の creator v4.15 以上', /creator:'D-03 v4\.1[5-9] · /.test(js));
+    ok('version 4.15 以上', /version:'4\.(?:1[5-9]|[2-9]\d)'/.test(js));
+    ok('FD_DATA の creator v4.15 以上', /creator:'D-03 v4\.(?:1[5-9]|[2-9]\d) · /.test(js));
     ok('自動モード (通関書類送付) は 4.13 のまま', /creator:'D-03 v4\.13 自動モード/.test(js)&&/window\.D03AUTO=\{version:'4\.13'/.test(js));
     ok('文字の層 (d03aTextLayer) は変えない', /pdf\.text\(w, ox\+\(rc\.left-pr\.left\)\*k, \(rc\.top-pr\.top\+rc\.height\*0\.8\)\*k, \{renderingMode:'invisible', baseline:'alphabetic'\}\);/.test(js));
     ok('ボタン追加なし (onclick の fdData は運賃チェックの 1 つだけ)', (html.match(/on\w+="[^"]*fdData/g)||[]).length===1&&/onchange="S\.showFreightFD=this\.checked;fdDataStaleCheck\(\)"/.test(html));

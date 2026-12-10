@@ -752,7 +752,7 @@ if(D03_AUTO){
 LEENAI.init({
   sys:'D-03',
   name:'通関書類 / FINAL DOCUMENT',
-  version:'4.19',
+  version:'4.20',
   date:'2026-12-09',
   desc:'COMPASS のデータから IV・PL・S/I と FD 証明書類を作成します',
   graphScopes:['Sites.ReadWrite.All'],   // v4.14: FD 文字版 (FD_DATA) を Invoice フォルダへ保存 (新規作成だけ · 上書き 0)
@@ -2008,11 +2008,8 @@ function renderBeneCert(){
     </div>
     <br>
     <div class="bene-lc-stmt">
-      A SHIPMENT ADVICE SHOWING PARTICULARS OF SHIPMENT INCLUDING NAME OF VESSEL,
-      TOTAL QUANTITIES, AMOUNT, B/L NUMBER AND DATE, ETD AND ETA, COPY BILL OF LADING,
-      COPY INVOICE, COPY PACKING LIST WILL BE EMAILED TO THE APPLICANT
-      WITHIN 05 WORKING DAYS AFTER SHIPMENT DATE.
-    </div>
+      ${saigonBeneText()}
+    </div>${S._saigonBeneWarn?`<div class="no-print" style="color:#c00;font-size:11px;font-weight:700;margin:2px 0 6px;">⚠ ${_escH(S._saigonBeneWarn)}</div>`:''}
     <div class="bene-email-block">
       <div class="bene-email-line"><span class="bene-email-label">From:</span> &nbsp;rcp@leenearcorp.com</div>
       <div class="bene-email-line"><span class="bene-email-label">To:</span> &nbsp;linhntn@saigonpaper.com</div>
@@ -2054,6 +2051,34 @@ function renderBeneCert(){
     ${certBottom()}
     <div class="cert-spacer"></div>
     ${certSig()}`;
+}
+
+/* v4.20 (R49 · 決定 #53 D-29 5): SAIGON 登録の判 受益者証明 — 固定の文言が L/C 46A (原文) の文言と違う時だけ L/C の文言 (WILL BE → HAVE BEEN · 5 ↔ 05 · & ↔ AND も違いとして扱う · 決定 #20 · D-29 8)
+   同じ = 固定の文言のまま (変更 0) / LC JSON なし · 46A に SHIPMENT ADVICE の証明なし · 原文なし (要約だけ) = 固定の文言のまま + 画面に ⚠ (印刷には出ない) */
+const SAIGON_BENE_FIXED='A SHIPMENT ADVICE SHOWING PARTICULARS OF SHIPMENT INCLUDING NAME OF VESSEL, TOTAL QUANTITIES, AMOUNT, B/L NUMBER AND DATE, ETD AND ETA, COPY BILL OF LADING, COPY INVOICE, COPY PACKING LIST WILL BE EMAILED TO THE APPLICANT WITHIN 05 WORKING DAYS AFTER SHIPMENT DATE.';
+function saigonBeneStatement(){
+  /* 46A の 「BENEFICIARY'S CERTIFICATE … SHIPMENT ADVICE …」 を この関数の中で探す (「7/」 番号も · 共通の lcDocKind は 「7.」 だけ — 他の判は変えないため 使わない) */
+  const lc=S.lcJson, docs=(lc&&Array.isArray(lc.docs46A))?lc.docs46A:null;
+  if(!docs) return {text:SAIGON_BENE_FIXED, src:'固定', warn:'LC JSON 未読込 — 受益者証明の文言を L/C 46A と照合していません (固定の文言)。'};
+  const isAdv=t=>/SHIPMENT\s+ADVICE/i.test(t)&&/CERTIF/i.test(t)&&/BENEFICIAR|\bBEN'?S\b/i.test(t);
+  const raw=lcRawDocItems(lc.rawText).find(x=>isAdv(x.text));
+  const sum=docs.map(String).find(isAdv);
+  const rawTxt=raw?lcStatement(raw.text):'';
+  const sumTxt=sum?lcStatement(lcDocBody(sum).replace(/^\s*\d{1,2}\s*\/\s*/,'')):'';
+  if(!rawTxt&&!sumTxt) return {text:SAIGON_BENE_FIXED, src:'固定', warn:'L/C 46A に SHIPMENT ADVICE の受益者証明が見つかりません — 固定の文言のまま。L/C 原文を確認してください。'};
+  const t=rawTxt||sumTxt;
+  if(_normStmt(t)===_normStmt(SAIGON_BENE_FIXED)) return {text:SAIGON_BENE_FIXED, src:'固定', warn:''};
+  if(!rawTxt) return {text:SAIGON_BENE_FIXED, src:'固定', warn:'L/C 46A の文言が固定の文言と違いますが、LC 原文がなく要約だけのため 固定の文言のまま — L/C 原文と照合してください。'};
+  return {text:rawTxt, src:'LC原文', warn:''};
+}
+function saigonBeneText(){
+  const st=saigonBeneStatement();
+  S._saigonBeneWarn=st.warn||'';
+  S._saigonBeneSrc=st.src;
+  return st.src==='固定'?`A SHIPMENT ADVICE SHOWING PARTICULARS OF SHIPMENT INCLUDING NAME OF VESSEL,
+      TOTAL QUANTITIES, AMOUNT, B/L NUMBER AND DATE, ETD AND ETA, COPY BILL OF LADING,
+      COPY INVOICE, COPY PACKING LIST WILL BE EMAILED TO THE APPLICANT
+      WITHIN 05 WORKING DAYS AFTER SHIPMENT DATE.`:_escH(st.text);
 }
 
 /* ══════════
@@ -3818,6 +3843,7 @@ function renderESLMegaSurya(){
       <tr><td class="esl-label">NUMBER OF CONTAINER</td><td>: ${S.containerCount} Containers</td></tr>
       <tr><td class="esl-label">PORT OF LOADING</td><td>: ${polJapan}</td></tr>
       <tr><td class="esl-label">PORT OF DESTINATION</td><td>: ${portOfDest}</td></tr>
+      ${eslMegaSuryaRefRows()}
     </table>
     <div style="font-size:13px;font-weight:700;margin-bottom:5px;">PROVISION REFERENCE:</div>
     <div style="font-size:12.5px;margin-bottom:8px;">
@@ -3834,6 +3860,26 @@ function renderESLMegaSurya(){
     </div>
     <div class="esl-spacer"></div>
     ${certSig()}`;
+}
+
+/* v4.20 (R49 · 決定 #53 D-22 A · REQ-14): MEGA SURYA の ESL だけ — L/C NO. · PO NUMBER · HS CODE の 3 行 (TJIWI KIMIA · INDAH KIAT · ASPEX の ESL は変更 0)
+   L/C NO.   = COMPASS S/I① 「L/C No.」 そのまま (DATED ON は付け足さない = 二重 0)
+   PO NUMBER = COMPASS S/I① ALL (IV/PL Cert) の 「… ORDER NO. …」 の行 そのまま (抜き出さない)
+   HS CODE   = 船積みした S/I 明細の HS (受益者証明 MEGA SURYA と同じ読み)
+   値が空 = 行は消さずに 黄色 (担当が気づく) */
+function eslMegaSuryaRef(){
+  const L=S.allSiList||S.siList||[];
+  const si1=L.find(s=>+s.crcf9_sino===1)||null;
+  const lc=String((si1&&si1.cr49f_lc_no)||'').trim();
+  const po=String((si1&&si1.crcf9_all)||'').split(/\r?\n/).map(x=>x.trim()).filter(x=>/\bORDER\s*NO\b/i.test(x));
+  const hs=[...new Set(getShippedDetails().map(d=>parseHsCode(d.crcf9_hs_code)).filter(Boolean))];
+  return {lc, po, hs};
+}
+function eslMegaSuryaRefRows(){
+  const r=eslMegaSuryaRef();
+  const row=(label,v)=>v?`<tr><td class="esl-label">${label}</td><td>: ${_escH(v)}</td></tr>`
+                         :`<tr><td class="esl-label">${label}</td><td class="esl-empty" style="background:#fff59d;">: &nbsp;</td></tr>`;
+  return row('L/C NO.',r.lc)+row('PO NUMBER',r.po.join(' / '))+row('HS CODE',r.hs.join(', '));
 }
 
 /* ══════════════════════════════════════
@@ -5989,11 +6035,11 @@ async function d03aRun(o){
         d03aTextLayerLines(pdf,pg,PW*(1-K)/2,PW*K);   // 見えない文字の層 (検索 · コピー用 · 見た目は画像のまま) — v4.18: 行ごと · 本当の空白入り
       }
     }finally{ restore(); }
-    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.18 自動モード · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.20 自動モード · ✦ Powered by LEENAI Automation System'});
     const buf=pdf.output('arraybuffer');
     const u8=new Uint8Array(buf);
     const nw=S.containers.reduce((a,c)=>a+(c.crcf9_n_w||0),0);
-    return {ok:true, version:'4.19', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
+    return {ok:true, version:'4.20', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
       picks:P, warnings:W, si_avail:avail,
       info:{buyer_id:(S.saleContract||{})._cr49f_buyer_id_value||'', consignee:d03aCompany(siIv.crcf9_consignee), terms:(S.saleContract||{}).cr49f_terms_conditions||'',
             lc:hasLc, region_pod:regionPod, n_ct:S.containers.length, nw_kg:nw,
@@ -6124,7 +6170,7 @@ async function fdDataAutoSave(){
       pdf.addImage(cv.toDataURL('image/jpeg',0.88),'JPEG',ox,0,w,h,undefined,'FAST');
       d03aTextLayer(pdf,pg,ox,w);
     }
-    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.17 · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.20 · ✦ Powered by LEENAI Automation System'});
     const body=pdf.output('arraybuffer');
     // v4.15 (D2): その Invoice フォルダの最新 FD_DATA と 文字の層が同じなら 保存しない (ページを開き直しても)
     const last=fdDataLatest(iv,items);
@@ -6324,11 +6370,11 @@ function d03eMark(text){
 function d03EmbedBoot(){
   startTool();
   const iv=D03_EMBED.iv, P=D03_EMBED.parent;
-  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.19'}})); }catch(e){} };
+  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.20'}})); }catch(e){} };
   const wrap=(name,what)=>{ const f=window[name]; if(typeof f!=='function') return;
     window[name]=function(){ const r=f.apply(this,arguments); Promise.resolve(r).then(()=>setTimeout(()=>tell(what),0),()=>{}); return r; }; };
   wrap('renderAllDocs','tsukan'); wrap('buildAll','fd');
-  window.D03EMBED={version:'4.19', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
+  window.D03EMBED={version:'4.20', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
   ['invoiceInput','ivInput'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=iv; });
   setTimeout(()=>{ try{ searchInvoice(); }catch(e){} try{ loadInvoice(iv); }catch(e){} },0);   // 読むだけ (COMPASS GET) · 生成は担当が押す
 }
@@ -6336,7 +6382,7 @@ function d03AutoBoot(){
   const u=LEENAI.user||{};
   S.signerName=u.email?(SIGNER_MAP[String(u.email).toLowerCase()]||'PARK'):'PARK';
   let chain=Promise.resolve();
-  window.D03AUTO={version:'4.19', ready:Promise.resolve(true),
+  window.D03AUTO={version:'4.20', ready:Promise.resolve(true),
     run:function(o){ const p=chain.then(()=>d03aRun(o)); chain=p.catch(()=>{}); return p; }};   // 1 件ずつ順番に
 }
 

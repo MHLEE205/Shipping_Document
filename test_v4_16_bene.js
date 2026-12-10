@@ -32,8 +32,8 @@ const js=html;
 ok('Math.random を使わない (発送日時)', !/Math\.random/.test(grab('makeEmailSentTime'))&&!/Math\.random/.test(grab('emailSentMinute')));
 ok('Bene 4 か所はすべて makeEmailSentTime(bk)', (js.match(/=makeEmailSentTime\(bk\)/g)||[]).length===4);
 ok('D2 比較で 17:xx を伏せない (17:** なし)', !/17:\*\*/.test(grab('fdDataPdfWords')));
-ok('version 4.16 以上', /version:'4\.1[6-9]'/.test(js));   // v4.17: 4.16 → 4.1x
-ok('FD_DATA の creator v4.16 以上', /creator:'D-03 v4\.1[6-9] · /.test(js));
+ok('version 4.16 以上', /version:'4\.(?:1[6-9]|[2-9]\d)'/.test(js));   // v4.17: 4.16 → 4.1x
+ok('FD_DATA の creator v4.16 以上', /creator:'D-03 v4\.(?:1[6-9]|[2-9]\d) · /.test(js));
 ok('自動モードは 4.13 のまま', /window\.D03AUTO=\{version:'4\.13'/.test(js));
 ok('フッター', js.includes('✦ Powered by LEENAI Automation System</div>'));
 

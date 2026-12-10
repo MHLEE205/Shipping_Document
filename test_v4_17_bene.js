@@ -27,8 +27,8 @@ ok('00〜04 · 56〜59 は出ない', !big.some(m=>m<5||m>55));
 ok('Invoice なしでも 05〜55', [undefined,null,'','  '].every(v=>{const m=f.emailSentMinute(v); return m>=5&&m<=55;}));
 
 console.log('■ コード');
-ok('version 4.17', /version:'4\.17'/.test(html));
-ok('FD_DATA の creator v4.17', /creator:'D-03 v4\.17 · /.test(html));
+ok('version 4.17 以上', /version:'4\.(?:1[7-9]|[2-9]\d)'/.test(html));   // R49: 4.20
+ok('FD_DATA の creator v4.17 以上', /creator:'D-03 v4\.(?:1[7-9]|[2-9]\d) · /.test(html));   // R49: 4.20
 ok('自動モードは 4.13 のまま', /window\.D03AUTO=\{version:'4\.13'/.test(html));
 ok('Math.random を使わない (発送日時)', !/Math\.random/.test(grab('makeEmailSentTime')+grab('emailSentMinute')));
 ok('フッター', html.includes('✦ Powered by LEENAI Automation System</div>'));
