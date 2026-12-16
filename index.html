@@ -752,8 +752,8 @@ if(D03_AUTO){
 LEENAI.init({
   sys:'D-03',
   name:'通関書類 / FINAL DOCUMENT',
-  version:'4.20',
-  date:'2026-12-09',
+  version:'4.21',
+  date:'2026-12-16',
   desc:'COMPASS のデータから IV・PL・S/I と FD 証明書類を作成します',
   graphScopes:['Sites.ReadWrite.All'],   // v4.14: FD 文字版 (FD_DATA) を Invoice フォルダへ保存 (新規作成だけ · 上書き 0)
   onReady:startTool,
@@ -1309,6 +1309,7 @@ function renderPodSelector(){
    LC JSON 自動取得 (v1.3)
 ══════════════════════════════ */
 async function autoLoadLcJson(){
+  bene421Load(S.saleContract&&S.saleContract.cr49f_sale_contract_no);   // v4.21: 受益者証明の L/C 原文 (_READ/_text · 読むだけ)
   const lcNo=S.siHeader?.cr49f_lc_no||'';
   const contractNo=S.saleContract?.cr49f_sale_contract_no||'';
   if(!lcNo||!contractNo){
@@ -1973,6 +1974,99 @@ function renderCO(){
     ${certSig()}`;
 }
 
+/* ══════════════════════════════════════
+   v4.21 (R96C · 決定 #77 D-59 (ラ) · #20 · #53 · #76 · REQ-28): 受益者証明 = L/C 原文 46A の証明の文を そのまま 一番上に
+   - 原文 = 古紙/LC/_READ/_text/{契約}.txt の 区切り線 (「=」 20 字以上 · 最後のもの) の下 (PDF の字) だけ · LC JSON の要約 · AI の要約は 使わない
+   - 対象 = 46A の 「BENEFICIARY'S CERTIFICATE … CERTIFYING / CERTIFY / EVIDENCING / CONFIRMING (THAT) …」 の項目 (Free Time の証明 = 今まで通り · 対象外)
+   - 文 = 「… THAT」 の次から 項目の終わりまで (時制 WILL BE ↔ HAVE BEEN · 番号 I) … · 記号 も原文のまま · 空白だけ 1 つに · 作った文 0)
+   - 一番上に 「WE HEREBY CERTIFY THAT 」 + 原文 · メールの写し · 写真の一覧 は その下に 「ATTACHED: …」 の形で残す (消さない)
+   - 原文を読めない = 今の形のまま + 画面に赤 1 行 (書類の枠の外 · 印刷 · FD_DATA に出ない) · 読むだけ (GET 1 回 · 書き込み 0)
+══════════════════════════════════════ */
+const V421={
+  RAW_NG:'L/C 原文を読めません — 受益者証明の文言を照合していません',
+  LOADING:'L/C 原文を読み込み中でした — 受益者証明の文言を照合していません。少し待ってから もう一度 「生成」 してください',
+  NO_ITEM:'L/C 原文の 46A に 受益者証明（CERTIFYING THAT …）の項目が見つかりません — 今の文言のまま。L/C 原文を確認してください',
+  CHECK_NG:'TOOL の誤り — 受益者証明の文が L/C 原文 46A の続いた一部ではありません（印刷しないでください · 管理者に連絡）',
+  NO_CONTRACT:'L/C 原文に 「CONTRACT NUMBER (…)」 がありません — CONTRACT NUMBER の行は今の値のまま。L/C 原文と照合してください',
+  TWO_CONTRACT:'「CONTRACT NUMBER」 の名前で 違う番号が {n} つあります（{v}）— L/C 原文と照合してください',
+  LEAD:'WE HEREBY CERTIFY THAT ', ATT_ADV:'ATTACHED: COPY OF SHIPMENT ADVICE', ATT_PH:'ATTACHED: COPY OF SHIPMENT ADVICE / LOADING PHOTOS',
+  DIR:'古紙/LC/_READ/_text/'
+};
+const U421={
+  SEC:/^\s*(?:([A-Z][A-Za-z0-9 \/&.,'()\-]*?)\s*)?:(2[0-7]|26E|31[CDE]|39[ABC]|32B|40[AE]|41[AD]|42[ACDMP]|43[PT]|44[A-F]|4[5-7][AB]|48|49|5[0-3][AD]?|57[AD]|59|7[1-3][BDZ]?|7[89])(?::|(?=\s|$))\s*(.*)$/,
+  PAGE:/^\s*-{2,}\s*Page\s+\d+\s*-{2,}\s*$|^\s*={3}\s.*\s={3}\s*$/i, NUM:/^\s*\(?(\d{1,2})\s*(?:[.)\/]|-(?=\s))\s*/, PLUS:/^\s*\+(?!\+)\s*/,
+  BENE:/^(?:(?:SIGNED|ORIGINAL)\s+)*(?:BENEFICIAR(?:Y|IES)'?S?|BEN'?S|BENE)\s+CERTIFICATE\b/i,
+  LEAD:/\b(?:CERTIFYING|CERTIFY|EVIDENCING|CONFIRMING)\s+(?:THAT\s+)?/i, FT:/DEMURRAGE|DETENTION|FREE\s+TIME/i,
+  END:/\.?\s*THIS\s+CERTIFICATE\s+IS\s+NOT\s+REQUIRED|\s*\(\s*NOT\s+REQUIRED|;\s*IF\s|\.\s*(?=IF\s+THE\s+BENEFICIARY)/i,
+  ADV:/SHIPMENT\s+ADVICE/i, PHOTO:/PHOTO/i, CONTRACT:/CONTRACT\s+NUMBER\s*\(\s*([^()]+?)\s*\)/gi
+};
+function sp421(s){ return String(s||'').replace(/\s+/g,' ').trim(); }
+function bene421Raw(text){ const L=String(text||'').replace(/^﻿/,'').replace(/\r\n?/g,'\n').split('\n'); let k=-1; L.forEach((l,i)=>{ if(/^={20,}\s*$/.test(l)) k=i; }); return k>=0?L.slice(k+1):[]; }
+function bene421Secs(L){ const out=[]; let cur=null;
+  L.forEach((l,i)=>{ if(U421.PAGE.test(l)) return; const m=l.match(U421.SEC); if(!m||(m[1]!==undefined&&m[1].length<3)||(m[1]===undefined&&!/^\s*:/.test(l))) return;
+    if(cur&&cur.end==null) cur.end=i; cur={tag:m[2], start:i, end:null, first:m[3]}; out.push(cur); });
+  out.forEach(s=>{ if(s.end==null) s.end=L.length; }); return out; }
+/* 46A の項目 = 1, 2, 3 … と続く番号の行 (2 つ以上) → 無ければ 「+」 で始まる行 (2 つ以上) → それも無い = 欄全体 */
+function bene421Items(L, sec){ const txt=i=>i===sec.start?sec.first:L[i], idx=[]; for(let i=sec.start;i<sec.end;i++) if(!U421.PAGE.test(L[i])) idx.push(i);
+  const num=[]; let cur=null, want=null; idx.forEach(i=>{ const m=String(txt(i)).match(U421.NUM), n=m?+m[1]:null;
+    if(n!=null&&(want==null?n<=2:n===want)){ cur={no:n, lines:[i]}; num.push(cur); want=n+1; return; } if(cur) cur.lines.push(i); });
+  let items=num, how='num';
+  if(num.length<2){ const pl=[]; cur=null; idx.forEach(i=>{ if(U421.PLUS.test(txt(i))){ cur={no:pl.length+1, lines:[i]}; pl.push(cur); return; } if(cur) cur.lines.push(i); });
+    if(pl.length>=2){ items=pl; how='plus'; } else { items=[{no:0, lines:idx}]; how='wide'; } }
+  items.forEach(x=>{ const ls=x.lines.slice(); while(ls.length>1&&/^\s*\.?\s*$/.test(txt(ls[ls.length-1]))) ls.pop();
+    x.text=sp421(ls.map(txt).join(' ')).replace(/^\(?\d{1,2}\s*(?:[.)\/]|-(?=\s))\s*|^\+\s*/,''); });
+  return {how, items, sec:sp421(idx.map(txt).join(' '))}; }
+/* _text の中身 → {st:'ok'|'ng', err, items:[{no, lead, stmt, adv, photo}], sec (46A 全体 · 空白 1 つ), contract:[L/C の CONTRACT NUMBER (…) の値]} */
+function bene421Parse(text){
+  const L=bene421Raw(text); if(!L.filter(l=>!U421.PAGE.test(l)).join('').trim()) return {st:'ng', err:'raw'};
+  const s46=bene421Secs(L).filter(s=>s.tag==='46A'); if(!s46.length) return {st:'ng', err:'46A'};
+  const I=bene421Items(L, s46[s46.length-1]), items=[];
+  I.items.forEach(x=>{ if(!U421.BENE.test(x.text)||U421.FT.test(x.text)) return; const m=x.text.match(U421.LEAD); if(!m) return;
+    let st=x.text.slice(m.index+m[0].length); const e=st.search(U421.END); if(e>0) st=st.slice(0,e); st=st.trim(); if(!st) return;
+    items.push({no:x.no, lead:m[0].trim(), stmt:st, adv:U421.ADV.test(st), photo:U421.PHOTO.test(st)}); });
+  const all=sp421(L.filter(l=>!U421.PAGE.test(l)).join(' ')), contract=[]; let c; U421.CONTRACT.lastIndex=0;
+  while((c=U421.CONTRACT.exec(all))){ const v=sp421(c[1]).toUpperCase(); if(contract.indexOf(v)<0) contract.push(v); }
+  return {st:'ok', err:'', how:I.how, items, sec:I.sec, contract};
+}
+/* 機械の確かめ: 文が L/C 原文 46A の続いた一部か (空白の数だけ無視) */
+function bene421Check(stmt, b){ b=b||S._b421; const c=sp421(stmt); return !!(b&&b.st==='ok'&&c&&b.sec.indexOf(c)>=0); }
+/* L/C 原文を読む (読むだけ · 書類の番号 = 販売契約の番号 · 同じ契約で読めた/読み中なら もう一度は読まない) */
+async function bene421Load(key){
+  key=String(key||'').trim().toUpperCase();
+  if(S._b421&&S._b421.key===key&&(S._b421.st==='ok'||S._b421.st==='loading')) return S._b421;
+  const st={key, st:'loading'}; S._b421=st;
+  try{
+    const L=window.LEENAI;
+    if(!key||!L||!L.SP||!L.SP.DRIVE_ID||!L.auth||!L.auth.status||L.auth.status.graph!=='ok') throw new Error('Graph / 契約番号なし');
+    const tok=await L.auth.token('graph'); if(!tok) throw new Error('Graph トークンなし');
+    const r=await fetch(GRAPH_BASE+'drives/'+L.SP.DRIVE_ID+'/root:/'+(V421.DIR+key+'.txt').split('/').map(encodeURIComponent).join('/')+':/content',{headers:{Authorization:'Bearer '+tok}});
+    if(!r.ok) throw new Error('SP '+r.status);
+    Object.assign(st, bene421Parse(await r.text()));
+  }catch(e){ st.st='ng'; st.err=String((e&&e.message)||e).slice(0,80); }
+  return st;
+}
+/* 今の状態 → {ok, items, msg} (ok = 原文を読めた) */
+function bene421State(){ const b=S._b421;
+  if(!b||b.st==='ng') return {ok:false, items:[], msg:V421.RAW_NG};
+  if(b.st==='loading') return {ok:false, items:[], msg:V421.LOADING};
+  return {ok:true, items:b.items, msg:b.items.length?'':V421.NO_ITEM}; }
+/* 証明の文 (一番上) の HTML · 文が原文の続いた一部でなければ 赤 (TOOL の誤り) */
+function bene421Html(items, warn, style){ return items.map(x=>{ if(!bene421Check(x.stmt)) warn.push(V421.CHECK_NG);
+  return `<div class="bene-lc-stmt"${style?' style="'+style+'"':''}>${V421.LEAD}${_escH(x.stmt)}</div>`; }).join(''); }
+/* 書類の枠 (cert-wrap) の外の 赤の行 — 印刷 · FD_DATA (cert-wrap を写す) に出ない */
+function bene421Warn(panelId, msgs){
+  const p=document.getElementById(panelId); if(!p) return;
+  let w=p.querySelector('.b421-warn'); const list=[...new Set((msgs||[]).filter(Boolean))];
+  if(!list.length){ if(w) w.remove(); return; }
+  if(!w){ w=document.createElement('div'); w.className='b421-warn no45-warn no-print'; w.style.cssText='color:#c00;font-weight:700;font-size:12px;margin:4px 0 6px;';
+    const cw=p.querySelector('.cert-wrap'); if(cw) p.insertBefore(w, cw); else p.appendChild(w); }
+  w.innerHTML=list.map(m=>'⚠ '+_escH(m)).join('<br>');
+}
+/* 同じ証明書の 「CONTRACT NUMBER (…)」 の番号が 2 つ以上 違う = 赤 (書類の字から数える · ALL の行も入る) */
+function bene421ContractCheck(el, warn){ if(!el) return; const t=sp421(el.textContent).toUpperCase(), v=[]; let m; const rx=/CONTRACT\s*NUMBER\s*\(\s*([^()]+?)\s*\)/g;
+  while((m=rx.exec(t))){ const x=m[1].replace(/\s+/g,''); if(v.indexOf(x)<0) v.push(x); }
+  if(v.length>1) warn.push(V421.TWO_CONTRACT.replace('{n}', v.length).replace('{v}', v.join(' · '))); }
+
 /* ══════════
    Bene Cert (SAIGON)
 ══════════ */
@@ -2009,7 +2103,7 @@ function renderBeneCert(){
     <br>
     <div class="bene-lc-stmt">
       ${saigonBeneText()}
-    </div>${S._saigonBeneWarn?`<div class="no-print" style="color:#c00;font-size:11px;font-weight:700;margin:2px 0 6px;">⚠ ${_escH(S._saigonBeneWarn)}</div>`:''}
+    </div>
     <div class="bene-email-block">
       <div class="bene-email-line"><span class="bene-email-label">From:</span> &nbsp;rcp@leenearcorp.com</div>
       <div class="bene-email-line"><span class="bene-email-label">To:</span> &nbsp;linhntn@saigonpaper.com</div>
@@ -2051,12 +2145,26 @@ function renderBeneCert(){
     ${certBottom()}
     <div class="cert-spacer"></div>
     ${certSig()}`;
+  bene421Warn('panel-bene',[S._saigonBeneWarn]);   // v4.21: 赤の行は 書類の枠の外 (印刷 · FD_DATA に出ない)
 }
 
 /* v4.20 (R49 · 決定 #53 D-29 5): SAIGON 登録の判 受益者証明 — 固定の文言が L/C 46A (原文) の文言と違う時だけ L/C の文言 (WILL BE → HAVE BEEN · 5 ↔ 05 · & ↔ AND も違いとして扱う · 決定 #20 · D-29 8)
    同じ = 固定の文言のまま (変更 0) / LC JSON なし · 46A に SHIPMENT ADVICE の証明なし · 原文なし (要約だけ) = 固定の文言のまま + 画面に ⚠ (印刷には出ない) */
 const SAIGON_BENE_FIXED='A SHIPMENT ADVICE SHOWING PARTICULARS OF SHIPMENT INCLUDING NAME OF VESSEL, TOTAL QUANTITIES, AMOUNT, B/L NUMBER AND DATE, ETD AND ETA, COPY BILL OF LADING, COPY INVOICE, COPY PACKING LIST WILL BE EMAILED TO THE APPLICANT WITHIN 05 WORKING DAYS AFTER SHIPMENT DATE.';
+/* v4.21 (R96C): L/C 原文 (_READ/_text) を読めた = その 46A の SHIPMENT ADVICE の受益者証明の文 (原文のまま · 時制も) · 固定の文言と 字まで同じ (空白だけ無視) = 固定のまま (変更 0)
+   読めない = v4.20 のまま (LC JSON) + 赤 「L/C 原文を読めません」 */
 function saigonBeneStatement(){
+  const b=bene421State();
+  if(b.ok){
+    const it=b.items.find(x=>x.adv);
+    if(!it&&b.items.length) return {text:'', items:b.items, src:'LC原文 (他)', warn:'この L/C の受益者証明は SHIPMENT ADVICE ではありません — L/C 原文の文を入れました (固定の文言は使いません)。宛先 (TO) と書式を確認してください。'};   /* SAIGON の判で作る 他の業者 (C.A.S. など) = L/C 原文の文 · 作った文 0 */
+    if(!it) return {text:SAIGON_BENE_FIXED, src:'固定', warn:'L/C 原文の 46A に SHIPMENT ADVICE の受益者証明が見つかりません — 固定の文言のまま。L/C 原文を確認してください。'};
+    if(sp421(it.stmt)===SAIGON_BENE_FIXED) return {text:SAIGON_BENE_FIXED, src:'固定', warn:''};
+    return {text:sp421(it.stmt), src:'LC原文', warn:bene421Check(it.stmt)?'':V421.CHECK_NG};
+  }
+  const o=saigonBeneStatement420(); o.warn=[b.msg, o.warn].filter(Boolean).join(' / '); return o;
+}
+function saigonBeneStatement420(){
   /* 46A の 「BENEFICIARY'S CERTIFICATE … SHIPMENT ADVICE …」 を この関数の中で探す (「7/」 番号も · 共通の lcDocKind は 「7.」 だけ — 他の判は変えないため 使わない) */
   const lc=S.lcJson, docs=(lc&&Array.isArray(lc.docs46A))?lc.docs46A:null;
   if(!docs) return {text:SAIGON_BENE_FIXED, src:'固定', warn:'LC JSON 未読込 — 受益者証明の文言を L/C 46A と照合していません (固定の文言)。'};
@@ -2075,6 +2183,7 @@ function saigonBeneText(){
   const st=saigonBeneStatement();
   S._saigonBeneWarn=st.warn||'';
   S._saigonBeneSrc=st.src;
+  if(st.items){ const w=[]; const x=bene421Html(st.items,w,'margin:6px 0;').replace(/<div class="bene-lc-stmt"[^>]*>|<\/div>/g,m=>m[1]==='/'?'<br>':''); if(w.length) S._saigonBeneWarn=[S._saigonBeneWarn].concat(w).join(' / '); return x.replace(/<br>$/,''); }   // v4.21: 他の業者 = L/C 原文の文 (外の枠 bene-lc-stmt の中 · 行ごと)
   return st.src==='固定'?`A SHIPMENT ADVICE SHOWING PARTICULARS OF SHIPMENT INCLUDING NAME OF VESSEL,
       TOTAL QUANTITIES, AMOUNT, B/L NUMBER AND DATE, ETD AND ETA, COPY BILL OF LADING,
       COPY INVOICE, COPY PACKING LIST WILL BE EMAILED TO THE APPLICANT
@@ -2090,6 +2199,7 @@ function renderBeneCertAspex(){
   const issuanceDate=fmtDateSlash(getEtd(bk));
   const lcLine=getLcNo(); // getLcNo()で重複DATED ON防止
   const importLicNo=getAspexImportLicence();
+  const _b=bene421State(), _w=[_b.msg], _top=_b.ok&&_b.items.length;   // v4.21
 
   document.getElementById('doc-bene').innerHTML=`
     ${aspexDocHeader()}
@@ -2103,6 +2213,7 @@ function renderBeneCertAspex(){
       <div>WISMA KORINDO 11TH FLOOR, JL. M.T HARYONO KAV-62, JAKARTA SELATAN, INDONESIA</div>
       <div>ATTN: MARKETING DEPT</div>
     </div>
+    ${_top?bene421Html(_b.items,_w,'font-size:12px;margin:10px 0;'):''}
     <div style="font-size:12px;font-weight:700;margin:16px 0 10px;">
       We sent you one set of shipping documents for Contents : ${invoiceNo}
     </div>
@@ -2121,15 +2232,16 @@ function renderBeneCertAspex(){
         </tr>
       </table>
     </div>
-    <div style="font-size:12px;font-weight:700;margin:14px 0;">
+    ${_top?'':`<div style="font-size:12px;font-weight:700;margin:14px 0;">
       We certify that one set of shipping documents have been sent to Applicant directly
       by express mail after shipment
-    </div>
+    </div>`}
     <div style="font-size:12px;margin:14px 0 4px;">LC NO : ${lcLine}</div>
     ${importLicNo!=='—'?`<div style="font-size:12px;margin:6px 0;">IMPORT LICENCE NO.${importLicNo}.</div>`:''}
     ${certBottom()}
     <div class="cert-spacer"></div>
     ${certSig()}`;
+  bene421Warn('panel-bene',_w);
 }
 
 /* ══════════
@@ -2554,6 +2666,13 @@ function getLcCertRequirements(){
     } else if(!out.freeTime) out.freeTime=item;
     cnt[k]++;
   });
+  /* v4.21 (R96C): 受益者証明の文 = L/C 原文 (_READ/_text) の 46A (読めた時 · 原文のまま) · LC JSON から作った分と その注意は 外す / 読めない = LC JSON のまま + 赤 */
+  const _b=bene421State();
+  if(_b.ok){
+    if(out.bene.length&&!_b.items.length) out.warn.push(V421.NO_ITEM);
+    out.warn=out.warn.filter(m=>!/^Beneficiary's Certificate/.test(m));
+    out.bene=_b.items.map(x=>({text:sp421(x.stmt), raw:x.stmt, src:'LC原文', b421:true, adv:x.adv, photo:x.photo}));
+  } else if(out.bene.length) out.warn.push(_b.msg);
   const f47=lcFreeTime47A(lc.addCond47A)||lcFreeTime47A(lcRaw47A(lc.rawText));
   out.freeTime47A=f47;
   if(!out.freeTime&&f47){
@@ -2648,7 +2767,7 @@ function applyGenericImporterIdentity(){
   if(!buyer&&!app.name) S._idWarn.push('会社名を COMPASS 会社マスター / LC applicant から取得できません。S/I の値を使用しました。');
 }
 
-function lcCertDocHtml(declHtml){
+function lcCertDocHtml(declHtml, lead){   // v4.21: lead = 文の前 (省略 = 今まで通り 「WE, LEENEAR CORPORATION HEREBY DECLARE THAT:」)
   const bk=S.booking;
   const lc=getLcNo();
   const ref=getContractRefLine();
@@ -2676,7 +2795,7 @@ function lcCertDocHtml(declHtml){
       ${importerBlock}
     </div>
     <div class="ft-declare">
-      WE, LEENEAR CORPORATION HEREBY DECLARE THAT:<br>
+      ${lead===undefined?'WE, LEENEAR CORPORATION HEREBY DECLARE THAT:<br>':lead}
       ${declHtml}
     </div>
     <br>
@@ -2714,11 +2833,15 @@ function renderLcDrivenCerts(){
     beneEl.innerHTML=redPanel('LC 46A の Beneficiary\'s Certificate 文言を抽出できません: '+r.bene[0].raw);
     updateBadge('b-bene','⚠');
     S._lcCertWarn.push('Beneficiary\'s Certificate の文言を LC 46A から抽出できません。');
+  } else if(r.bene[0].b421){
+    const _w=[]; beneEl.innerHTML=lcCertDocHtml(bene421Html(r.bene.map(x=>({stmt:x.raw})),_w,'margin:6px 0;'), '');   // v4.21: L/C 原文の受益者証明 全部 · 「WE HEREBY CERTIFY THAT」 + 原文
+    _w.forEach(m=>S._lcCertWarn.push(m)); updateBadge('b-bene',_w.length?'⚠':'✓');
   } else {
     beneEl.innerHTML=lcCertDocHtml(_escH(r.bene[0].text));
     updateBadge('b-bene','✓');
     if(r.bene.length>1) S._lcCertWarn.push(`LC 46A に Beneficiary's Certificate の要件が ${r.bene.length} 件あります。先頭の1件のみ生成しました。`);
   }
+  bene421Warn('panel-bene',(r.bene.length||!r.loaded)?S._lcCertWarn.filter(m=>m===V421.RAW_NG||m===V421.LOADING||m===V421.NO_ITEM||m===V421.CHECK_NG):[]);
 
   // ── Free Time 証明書 (LC 46A: CERTIFICATE … FREE DEMURRAGE / DETENTION …)
   if(!r.loaded){
@@ -3973,6 +4096,7 @@ function renderBeneCertDT(){
 
   const declare=S.beneCertText||
     '01 SET OF NON-NEGOTIABLE DOCUMENTS INCLUDING: BILL OF LADING, COMMERCIAL INVOICE, PACKING LIST, CERTIFICATE OF ORIGIN HAS BEEN SENT BY FAX OR BY E-MAIL TO APPLICANT.';
+  const _b=bene421State(), _w=[_b.msg], _top=_b.ok&&_b.items.length;   // v4.21
 
   const toEmail=S.importerEmail||'';
 
@@ -3989,7 +4113,7 @@ function renderBeneCertDT(){
       ${S.importerTel?'<div>'+S.importerTel+(S.importerFax?'&nbsp;&nbsp;'+S.importerFax:'')+'</div>':''}
     </div>
     <br>
-    <div class="cert-confirm-bold">${declare}</div>
+    ${_top?bene421Html(_b.items,_w)+(_b.items.some(x=>x.adv||x.photo)?`<div style="font-size:12px;font-weight:700;margin:4px 0;">${_b.items.some(x=>x.photo)?V421.ATT_PH:V421.ATT_ADV}</div>`:''):`<div class="cert-confirm-bold">${declare}</div>`}
     <div class="bene-email-block">
       <div class="bene-email-line"><span class="bene-email-label">From:</span> &nbsp;rcp@leenearcorp.com</div>
       ${toEmail?'<div class="bene-email-line"><span class="bene-email-label">To:</span> &nbsp;'+toEmail+'</div>':''}
@@ -4028,6 +4152,7 @@ function renderBeneCertDT(){
     ${certBottom()}
     <div class="cert-spacer"></div>
     ${certSig()}`;
+  bene421Warn('panel-bene',_w);
 }
 
 /* ══════════════════════════════════════
@@ -4067,6 +4192,7 @@ function renderBeneCertMailNXM(){
     return false;
   }
   const declare=_escH(_ft.text).replace(/\r?\n/g,'<br>');
+  const _b=bene421State(), _w=[_b.msg], _top=_b.ok&&_b.items.length;   // v4.21
 
   document.getElementById('doc-bene-mail').innerHTML=`
     ${certHeader()}
@@ -4087,6 +4213,7 @@ function renderBeneCertMailNXM(){
       ${S.importerName||'—'}<br>
       ${_addPrefix(S.importerAddr)}
     </div>
+    ${_top?bene421Html(_b.items,_w,'font-size:12.5px;margin:4px 0 6px;'):''}
     <div class="ft-declare" style="font-size:12.5px;margin-bottom:6px;">
       WE, LEENEAR CORPORATION HEREBY DECLARE THAT: ${declare}
     </div>
@@ -4144,6 +4271,7 @@ function renderBeneCertMailNXM(){
     ${certBottom()}
     <div class="cert-spacer"></div>
     ${certSig()}`;
+  bene421Warn('panel-bene-mail',_w);
   return true;
 }
 
@@ -4246,10 +4374,15 @@ function renderBeneCertXSD(){
   const toEmail=S.importerEmail||'info@xsdcorp.com';
 
   // 하단 PO / CONTRACT
-  const poNo=S.poNo||'';
+  /* v4.21 (R96C · D-59 (ラ) 3): 「CONTRACT NUMBER」 = L/C 原文の 「CONTRACT NUMBER (…)」 の値 1 つ (XSD の L/C = 当社の契約番号) · COMPASS の PO/VO の番号は 元の名前 (PURCHASE ORDER NUMBER) で
+     L/C 原文を読めない · L/C に CONTRACT NUMBER (…) が無い / 2 つ以上 = 今の値のまま + 赤 */
+  const _b=bene421State(), _w=[_b.msg], _top=_b.ok&&_b.items.length, _lcC=_b.ok?S._b421.contract:[];
+  let poNo=S.poNo||'', contractNo421=contractNo;
+  if(_lcC.length===1){ contractNo421=_lcC[0]; if(!poNo&&S.poVo&&S.poVo.replace(/\s+/g,'').toUpperCase()!==_lcC[0].replace(/\s+/g,'')) poNo=S.poVo; }
+  else if(_b.ok) _w.push(V421.NO_CONTRACT);
   const poLine=poNo?`<div style="font-size:12px;">PURCHASE ORDER NUMBER (${poNo})</div>`:'';
-  const contractLine=contractNo&&contractNo!=='—'
-    ?`<div style="font-size:12px;">CONTRACT NUMBER (${contractNo})</div>`:'' ;
+  const contractLine=contractNo421&&contractNo421!=='—'
+    ?`<div style="font-size:12px;">CONTRACT NUMBER (${contractNo421})</div>`:'' ;
 
   document.getElementById('doc-bene').innerHTML=`
     ${certHeader()}
@@ -4276,6 +4409,7 @@ function renderBeneCertXSD(){
       ${importerAddr}<br>
       ${importerTel}
     </div>
+    ${_top?bene421Html(_b.items,_w,'font-size:11.5px;margin:5px 0;line-height:1.45;')+`<div style="font-size:11px;font-weight:700;margin:5px 0 3px;">${_b.items.some(x=>x.photo)?V421.ATT_PH:V421.ATT_ADV}</div>`:''}
 
     <div style="font-size:11px;line-height:1.5;margin:4px 0 5px;">
       <div><span style="font-weight:700;min-width:52px;display:inline-block;">From:</span> rcp@leenearcorp.com</div>
@@ -4335,6 +4469,8 @@ function renderBeneCertXSD(){
     ${certBottom()}
     <div class="cert-spacer"></div>
     ${certSig()}`;
+  bene421ContractCheck(document.getElementById('doc-bene'),_w);
+  bene421Warn('panel-bene',_w);
 }
 
 /* ══════════════════════════════════════
@@ -6035,11 +6171,11 @@ async function d03aRun(o){
         d03aTextLayerLines(pdf,pg,PW*(1-K)/2,PW*K);   // 見えない文字の層 (検索 · コピー用 · 見た目は画像のまま) — v4.18: 行ごと · 本当の空白入り
       }
     }finally{ restore(); }
-    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.20 自動モード · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.21 自動モード · ✦ Powered by LEENAI Automation System'});
     const buf=pdf.output('arraybuffer');
     const u8=new Uint8Array(buf);
     const nw=S.containers.reduce((a,c)=>a+(c.crcf9_n_w||0),0);
-    return {ok:true, version:'4.20', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
+    return {ok:true, version:'4.21', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
       picks:P, warnings:W, si_avail:avail,
       info:{buyer_id:(S.saleContract||{})._cr49f_buyer_id_value||'', consignee:d03aCompany(siIv.crcf9_consignee), terms:(S.saleContract||{}).cr49f_terms_conditions||'',
             lc:hasLc, region_pod:regionPod, n_ct:S.containers.length, nw_kg:nw,
@@ -6170,7 +6306,7 @@ async function fdDataAutoSave(){
       pdf.addImage(cv.toDataURL('image/jpeg',0.88),'JPEG',ox,0,w,h,undefined,'FAST');
       d03aTextLayer(pdf,pg,ox,w);
     }
-    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.20 · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.21 · ✦ Powered by LEENAI Automation System'});
     const body=pdf.output('arraybuffer');
     // v4.15 (D2): その Invoice フォルダの最新 FD_DATA と 文字の層が同じなら 保存しない (ページを開き直しても)
     const last=fdDataLatest(iv,items);
@@ -6370,11 +6506,11 @@ function d03eMark(text){
 function d03EmbedBoot(){
   startTool();
   const iv=D03_EMBED.iv, P=D03_EMBED.parent;
-  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.20'}})); }catch(e){} };
+  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.21'}})); }catch(e){} };
   const wrap=(name,what)=>{ const f=window[name]; if(typeof f!=='function') return;
     window[name]=function(){ const r=f.apply(this,arguments); Promise.resolve(r).then(()=>setTimeout(()=>tell(what),0),()=>{}); return r; }; };
   wrap('renderAllDocs','tsukan'); wrap('buildAll','fd');
-  window.D03EMBED={version:'4.20', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
+  window.D03EMBED={version:'4.21', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
   ['invoiceInput','ivInput'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=iv; });
   setTimeout(()=>{ try{ searchInvoice(); }catch(e){} try{ loadInvoice(iv); }catch(e){} },0);   // 読むだけ (COMPASS GET) · 生成は担当が押す
 }
@@ -6382,7 +6518,7 @@ function d03AutoBoot(){
   const u=LEENAI.user||{};
   S.signerName=u.email?(SIGNER_MAP[String(u.email).toLowerCase()]||'PARK'):'PARK';
   let chain=Promise.resolve();
-  window.D03AUTO={version:'4.20', ready:Promise.resolve(true),
+  window.D03AUTO={version:'4.21', ready:Promise.resolve(true),
     run:function(o){ const p=chain.then(()=>d03aRun(o)); chain=p.catch(()=>{}); return p; }};   // 1 件ずつ順番に
 }
 
