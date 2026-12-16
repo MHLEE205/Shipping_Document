@@ -752,7 +752,7 @@ if(D03_AUTO){
 LEENAI.init({
   sys:'D-03',
   name:'通関書類 / FINAL DOCUMENT',
-  version:'4.22',
+  version:'4.23',
   date:'2026-12-16',
   desc:'COMPASS のデータから IV・PL・S/I と FD 証明書類を作成します',
   graphScopes:['Sites.ReadWrite.All'],   // v4.14: FD 文字版 (FD_DATA) を Invoice フォルダへ保存 (新規作成だけ · 上書き 0)
@@ -1044,14 +1044,12 @@ async function loadInvoice(ivOverride){
     const allSiList=allSiRes.value||[];
     S.allSiList=allSiList;
     S.siList=allSiList; // IV&PL renderIvSinoGrid2 + aggregateItems 用
-    S.siHeader=allSiList.find(s=>s.crcf9_sino===1)
-             ||allSiList.find(s=>s.cr49f_lc_no)
+    d03SinoInit(allSiList);   // v4.23 (R96K): IV·PL (ivSino) · 証明書 · Q&Q (fdSino) = d03aPickIvSi · SI = S/I① (前は S/I① 固定 · fdSino は前の Invoice のまま)
+    S.siHeader=allSiList.find(s=>s.crcf9_sino===S.fdSino)
              ||(allSiList.length>0?allSiList[0]:null);
-    S.allText=allSiList.find(s=>s.crcf9_all)?.crcf9_all||'';
-    S.poVo=S.siHeader?.crcf9_po_vo
-          ||allSiList.find(s=>s.crcf9_po_vo)?.crcf9_po_vo||'';
-    S.voNo=S.siHeader?.crcf9_vo_no
-          ||allSiList.find(s=>s.crcf9_vo_no)?.crcf9_vo_no||'';
+    S.allText=S.siHeader?.crcf9_all||'';     // v4.23: 選んだ S/I の値そのまま (他の S/I で埋めない · 空 = △)
+    S.poVo=S.siHeader?.crcf9_po_vo||'';
+    S.voNo=S.siHeader?.crcf9_vo_no||'';
     const podArr=[
       S.siHeader?.crcf9_place_of_delivery_1,
       S.siHeader?.crcf9_place_of_delivery_2,
@@ -4836,7 +4834,7 @@ function renderSinoSelectors(){
     const checked = n===sel ? 'checked' : '';
     return `<label class="radio-row"><input type="radio" name="${name}" value="${n}" ${checked} ${disabled} onchange="${name === 'ivSino' ? `setIvSino(${n})` : `setSiSino(${n})`}"> S/I${'①②③④'[n-1]}</label>`;
   }).join('');
-  document.getElementById('ivSinoGrid').innerHTML = mk('ivSino', S.ivSino);
+  document.getElementById('ivSinoGrid').innerHTML = mk('ivSino', S.ivSino) + d03SinoRedHtml();   // v4.23: 赤 = S/I を選んでください
   document.getElementById('siSinoGrid').innerHTML = mk('siSino', S.siSino);
 
   const podMk = (prefix, si, podState) => [1,2,3].map(n => {
@@ -4851,7 +4849,7 @@ function renderSinoSelectors(){
   document.getElementById('ivPodGrid').innerHTML = podMk('Iv', currentSi(S.ivSino), S.ivPod);
   document.getElementById('siPodGrid').innerHTML = podMk('Si', currentSi(S.siSino), S.siPod);
 }
-function setIvSino(n){ S.ivSino = n; }
+function setIvSino(n){ S.ivSino = n; d03SinoPicked(); }   // v4.23: 選んだ = 赤の行を消す
 function setSiSino(n){ S.siSino = n; }
 function toggleIvPod(n){ S.ivPod[n] = !S.ivPod[n]; S.siPod[n] = S.ivPod[n]; }
 function toggleSiPod(n){ S.siPod[n] = !S.siPod[n]; }
@@ -5120,8 +5118,7 @@ async function searchInvoice(){
       S.siDetailCache[si.cr49f_s_iid]=dRes.value||[];
     }
 
-    S.ivSino=S.siList[0].crcf9_sino||1;
-    S.siSino=S.siList[0].crcf9_sino||1;
+    d03SinoInit(S.siList);   // v4.23 (R96K): IV·PL · 証明書 = d03aPickIvSi · SI = S/I① (自動モードと同じ関数 · 前は S/I① 固定)
 
     renderSummary();
     renderSinoSelectors();
@@ -5931,9 +5928,9 @@ async function syncFinalDocumentState(){
     S.portOfDischarge=si.crcf9_port_of_discharge||'';
     S.invoiceText1=si.crcf9_invoice_text1||''; S.beneCertText=si.crcf9_bencert_text||'';
     S.importerEmail=si.crcf9_fd_mail||'';
-    S.allText=S.siList.find(x=>x.crcf9_all)?.crcf9_all||'';
-    S.poVo =S.siList.find(x=>x.crcf9_po_vo)?.crcf9_po_vo||'';
-    S.voNo =S.siList.find(x=>x.crcf9_vo_no)?.crcf9_vo_no||'';
+    S.allText=si.crcf9_all||'';     // v4.23 (R96K · REQ-32): Q&Q の下の文 (ALL) = 証明書と同じ S/I の値そのまま (setFdSino と同じ · 前は 最初に値のある S/I = S/I①)
+    S.poVo =si.crcf9_po_vo||'';
+    S.voNo =si.crcf9_vo_no||'';
   }
   S.importer=detectImporter(S.invoiceNo);
   updateNo45Warn(); // v3.41
@@ -5993,11 +5990,11 @@ function renderFdSinoGrid(){
     const dis=!avail.includes(n)?'disabled':'';
     const chk=n===S.fdSino?'checked':'';
     return `<label class="radio-row"><input type="radio" name="fdSino" value="${n}" ${chk} ${dis} onchange="setFdSino(${n})"> S/I${'①②③④'[n-1]}</label>`;
-  }).join('');
+  }).join('')+d03SinoRedHtml()+d03SinoEmptyHtml();   // v4.23: 赤 = S/I を選んでください · △ = 選んだ S/I の欄が空
 }
 
 function setFdSino(n){
-  S.fdSino=n;
+  S.fdSino=n; d03SinoPicked();   // v4.23: 選んだ = 赤の行を消す
   const si=S.siList.find(s=>s.crcf9_sino===n)||S.siList[0];
   if(!si) return;
   S.siHeader=si;
@@ -6019,6 +6016,7 @@ function setFdSino(n){
   try{ if(typeof renderDataCard==='function') renderDataCard(); }catch(e){}
   // podCard 갱신
   try{ if(typeof renderPodSelector==='function') renderPodSelector(); }catch(e){}
+  try{ renderFdSinoGrid(); }catch(e){}   // v4.23: △ (選んだ S/I の欄が空) を選び直しに合わせる
 }
 
 function renderIvSinoGrid2(){
@@ -6028,8 +6026,8 @@ function renderIvSinoGrid2(){
   grid.innerHTML=[1,2,3,4].map(n=>{
     const dis=!avail.includes(n)?'disabled':'';
     const chk=n===S.ivSino?'checked':'';
-    return `<label class="radio-row"><input type="radio" name="ivSino2" value="${n}" ${chk} ${dis} onchange="S.ivSino=${n}"> S/I${'①②③④'[n-1]}</label>`;
-  }).join('');
+    return `<label class="radio-row"><input type="radio" name="ivSino2" value="${n}" ${chk} ${dis} onchange="S.ivSino=${n};d03SinoPicked()"> S/I${'①②③④'[n-1]}</label>`;
+  }).join('')+d03SinoRedHtml();   // v4.23
 }
 
 
@@ -6066,6 +6064,36 @@ function d03aPickSiSi(L){
   const s1=L.find(s=>(s.crcf9_sino||1)===1)||L[0];
   if(!s1) return {v:null, why:'S/I がありません', red:true};
   return {v:s1.crcf9_sino||1, why:'S/I①'};
+}
+/* v4.23 (R96K · 決定 #103 · C-01 #303 · #306 · REQ-29 · REQ-32): 普通の画面 · FD 画面の最初の S/I = 自動モードと同じ規則
+   - IV·PL · 証明書 · Q&Q = d03aPickIvSi (一番後ろの番号 · XX · 仲介・物流の Notify を除く) / B/L 用 SI = d03aPickSiSi (S/I①) — 同じ関数をそのまま呼ぶ (写し 0)
+   - 赤 (三国間の疑い · 残る S/I 0) = 最初は S/I① のまま + 画面に赤 1 行 「S/I を選んでください」 (印刷 · FD_DATA に出ない)
+   - 担当者がラジオで選んだ値はそのまま (今まで通り) · 空の欄を他の S/I で埋めない (選んだ S/I の値そのまま · 空 = 画面に △) */
+function d03SinoInit(L){
+  L=L||[];
+  const iv=d03aPickIvSi(L), si=d03aPickSiSi(L);
+  const s1=si.v!=null?si.v:1;
+  S.siSino=s1;
+  S.ivSino=(iv.red||iv.v==null)?s1:iv.v;
+  S.fdSino=S.ivSino;
+  S._sinoRed=(iv.red&&L.length)?iv.why:'';
+  return {iv, si};
+}
+function d03SinoRedHtml(){
+  return S._sinoRed?`<div class="no-print d03-sino-red" style="grid-column:1/-1;color:var(--danger);font-weight:700;font-size:12px;margin-top:4px;">✗ S/I を選んでください（${_escH(S._sinoRed)} · 最初は S/I①）</div>`:'';
+}
+function d03SinoPicked(){   // 担当者がラジオで選んだ = 赤の行を消す
+  S._sinoRed='';
+  document.querySelectorAll('.d03-sino-red').forEach(e=>e.remove());
+}
+const D03_SINO_FIELDS=[['crcf9_all','ALL'],['crcf9_po_vo','PO / VO'],['crcf9_vo_no','VO No']];
+function d03SinoEmpty(si){   // 選んだ S/I の欄が空 · 他の S/I には値あり = △ (埋めない)
+  if(!si) return [];
+  return D03_SINO_FIELDS.filter(([k])=>!String(si[k]||'').trim()&&(S.siList||[]).some(x=>x!==si&&String(x[k]||'').trim())).map(([,l])=>l);
+}
+function d03SinoEmptyHtml(){
+  const e=d03SinoEmpty(S.siHeader);
+  return e.length?`<div class="no-print d03-sino-empty" style="grid-column:1/-1;color:var(--warn);font-size:12px;margin-top:4px;">△ S/I${'①②③④'[(S.fdSino||1)-1]||S.fdSino} の ${_escH(e.join(' · '))} が空です（他の S/I には値があります · 埋めていません）— 確認してください</div>`:'';
 }
 function d03aPickPod(si,regionPod){
   const c=[1,2,3].map(n=>[n,si['crcf9_place_of_delivery_'+n]]).filter(x=>x[1]);
@@ -6173,11 +6201,11 @@ async function d03aRun(o){
         d03aTextLayerLines(pdf,pg,PW*(1-K)/2,PW*K);   // 見えない文字の層 (検索 · コピー用 · 見た目は画像のまま) — v4.18: 行ごと · 本当の空白入り
       }
     }finally{ restore(); }
-    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.22 自動モード · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.23 自動モード · ✦ Powered by LEENAI Automation System'});
     const buf=pdf.output('arraybuffer');
     const u8=new Uint8Array(buf);
     const nw=S.containers.reduce((a,c)=>a+(c.crcf9_n_w||0),0);
-    return {ok:true, version:'4.22', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
+    return {ok:true, version:'4.23', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
       picks:P, warnings:W, si_avail:avail,
       info:{buyer_id:(S.saleContract||{})._cr49f_buyer_id_value||'', consignee:d03aCompany(siIv.crcf9_consignee), terms:(S.saleContract||{}).cr49f_terms_conditions||'',
             lc:hasLc, region_pod:regionPod, n_ct:S.containers.length, nw_kg:nw,
@@ -6308,7 +6336,7 @@ async function fdDataAutoSave(){
       pdf.addImage(cv.toDataURL('image/jpeg',0.88),'JPEG',ox,0,w,h,undefined,'FAST');
       d03aTextLayer(pdf,pg,ox,w);
     }
-    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.22 · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.23 · ✦ Powered by LEENAI Automation System'});
     const body=pdf.output('arraybuffer');
     // v4.15 (D2): その Invoice フォルダの最新 FD_DATA と 文字の層が同じなら 保存しない (ページを開き直しても)
     const last=fdDataLatest(iv,items);
@@ -6508,11 +6536,11 @@ function d03eMark(text){
 function d03EmbedBoot(){
   startTool();
   const iv=D03_EMBED.iv, P=D03_EMBED.parent;
-  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.22'}})); }catch(e){} };
+  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.23'}})); }catch(e){} };
   const wrap=(name,what)=>{ const f=window[name]; if(typeof f!=='function') return;
     window[name]=function(){ const r=f.apply(this,arguments); Promise.resolve(r).then(()=>setTimeout(()=>tell(what),0),()=>{}); return r; }; };
   wrap('renderAllDocs','tsukan'); wrap('buildAll','fd');
-  window.D03EMBED={version:'4.22', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
+  window.D03EMBED={version:'4.23', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
   ['invoiceInput','ivInput'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=iv; });
   setTimeout(()=>{ try{ searchInvoice(); }catch(e){} try{ loadInvoice(iv); }catch(e){} },0);   // 読むだけ (COMPASS GET) · 生成は担当が押す
 }
@@ -6520,7 +6548,7 @@ function d03AutoBoot(){
   const u=LEENAI.user||{};
   S.signerName=u.email?(SIGNER_MAP[String(u.email).toLowerCase()]||'PARK'):'PARK';
   let chain=Promise.resolve();
-  window.D03AUTO={version:'4.22', ready:Promise.resolve(true),
+  window.D03AUTO={version:'4.23', ready:Promise.resolve(true),
     run:function(o){ const p=chain.then(()=>d03aRun(o)); chain=p.catch(()=>{}); return p; }};   // 1 件ずつ順番に
 }
 
