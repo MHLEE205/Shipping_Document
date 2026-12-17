@@ -752,7 +752,7 @@ if(D03_AUTO){
 LEENAI.init({
   sys:'D-03',
   name:'通関書類 / FINAL DOCUMENT',
-  version:'4.23',
+  version:'4.24',
   date:'2026-12-16',
   desc:'COMPASS のデータから IV・PL・S/I と FD 証明書類を作成します',
   graphScopes:['Sites.ReadWrite.All'],   // v4.14: FD 文字版 (FD_DATA) を Invoice フォルダへ保存 (新規作成だけ · 上書き 0)
@@ -846,7 +846,7 @@ function updateTabHighlights(){
       // v4.2: R.A. Kraft — Q&Q・CO・Bene・MANUFACTURER'S DECLARATION・Form 6/9 必要
       ['qq','co','bene','md','form69'].forEach(id=>document.getElementById('tab-'+id)?.classList.add('needed'));
       ['ft','esl','mail','bene-mail'].forEach(id=>document.getElementById('tab-'+id)?.classList.add('na'));
-    } else if(S.importer==='GENERIC'){
+    } else if(d03GenericForm(S.importer)){   // v4.24: 未登録 + C.A.S. など 専用の判が無い業者 (前は C.A.S. = SAIGON の印)
       const allDocTabs=['qq','co','bene','ft','esl','mail'];
       allDocTabs.forEach(id=>{
         const el=document.getElementById('tab-'+id);
@@ -931,6 +931,10 @@ function detectImporter(ivNo){
   if(up.startsWith('NSK')) return 'SIAM_KRAFT';
   return 'GENERIC'; // 未登録業者
 }
+/* v4.24 (R96Q · 決定 #106 · D-89 (ア)): 専用の判を持つ業者の一覧 — ここに無い業者 (未登録 · C.A.S. (NCA) · 今後 detectImporter に足した業者) は
+   未登録の判 (L/C 原文 · COMPASS の値で作る判) で作る。前は buildAll の最後の else (SAIGON の判) に落ち、C.A.S. の受益者証明が 「TO: SAIGON …」 になっていた */
+const D03_OWN_FORM=['SAIGON','ASIA_PAPER','ASPEX','MEGA_SURYA','TKC_KRAFT','DONG_TIEN','NEW_TOYO','TAN_QUANG','VAN_DIEM','XUAN_MAI','XSD','SIAM_KRAFT','RA_KRAFT'];
+function d03GenericForm(c){ return !D03_OWN_FORM.includes(c); }
 
 function isIndonesiaDest(){
   const dest=(S.portOfDischarge||S.selectedPod||'').toUpperCase();
@@ -1707,10 +1711,10 @@ function buildAll(){
     updateBadge('b-ft','N/A');
     hideTab('esl'); updateBadge('b-esl','—');
     hideTab('mail'); updateBadge('b-mail','—');
-  } else if(S.importer==='GENERIC'){
-    // 未登録業者: COO + Q&Q (+ インドネシア向けはESL)
+  } else if(d03GenericForm(S.importer)){
+    // 未登録業者: COO + Q&Q (+ インドネシア向けはESL) · v4.24 (R96Q · D-89 (ア)): C.A.S. (NCA) も この判 (宛先 = COMPASS 会社マスター / L/C applicant · 受益者証明 · Free Time = L/C 46A の要件と原文)
     const badge=document.getElementById('importerBadge');
-    badge.textContent='[---]';
+    badge.textContent=S.importer==='CAS_PAPER'?'[C.A.S.]':'[---]';
     badge.style.color='var(--muted)';
     applyGenericImporterIdentity(); // v3.43: 証明書の TO / IMPORTER 名称・住所を会社マスター / LC applicant から取得
     renderCOOMegaSurya();
@@ -2878,7 +2882,7 @@ function renderLcDrivenCerts(){
   }
 }
 function _lcWarnText(){
-  const w=(S.importer==='GENERIC')?((S._idWarn||[]).concat(S._lcCertWarn||[]))
+  const w=d03GenericForm(S.importer)?((S._idWarn||[]).concat(S._lcCertWarn||[]))
          :(['VAN_DIEM','XUAN_MAI','MEGA_SURYA'].includes(S.importer)?(S._beneSrcWarn||[]):[]);   // v4.4 / v4.10 MEGA SURYA
   return w.length?('\n\n⚠ '+w.join('\n⚠ ')):'';
 }
@@ -6201,11 +6205,11 @@ async function d03aRun(o){
         d03aTextLayerLines(pdf,pg,PW*(1-K)/2,PW*K);   // 見えない文字の層 (検索 · コピー用 · 見た目は画像のまま) — v4.18: 行ごと · 本当の空白入り
       }
     }finally{ restore(); }
-    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.23 自動モード · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.24 自動モード · ✦ Powered by LEENAI Automation System'});
     const buf=pdf.output('arraybuffer');
     const u8=new Uint8Array(buf);
     const nw=S.containers.reduce((a,c)=>a+(c.crcf9_n_w||0),0);
-    return {ok:true, version:'4.23', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
+    return {ok:true, version:'4.24', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
       picks:P, warnings:W, si_avail:avail,
       info:{buyer_id:(S.saleContract||{})._cr49f_buyer_id_value||'', consignee:d03aCompany(siIv.crcf9_consignee), terms:(S.saleContract||{}).cr49f_terms_conditions||'',
             lc:hasLc, region_pod:regionPod, n_ct:S.containers.length, nw_kg:nw,
@@ -6336,7 +6340,7 @@ async function fdDataAutoSave(){
       pdf.addImage(cv.toDataURL('image/jpeg',0.88),'JPEG',ox,0,w,h,undefined,'FAST');
       d03aTextLayer(pdf,pg,ox,w);
     }
-    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.23 · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.24 · ✦ Powered by LEENAI Automation System'});
     const body=pdf.output('arraybuffer');
     // v4.15 (D2): その Invoice フォルダの最新 FD_DATA と 文字の層が同じなら 保存しない (ページを開き直しても)
     const last=fdDataLatest(iv,items);
@@ -6536,11 +6540,11 @@ function d03eMark(text){
 function d03EmbedBoot(){
   startTool();
   const iv=D03_EMBED.iv, P=D03_EMBED.parent;
-  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.23'}})); }catch(e){} };
+  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.24'}})); }catch(e){} };
   const wrap=(name,what)=>{ const f=window[name]; if(typeof f!=='function') return;
     window[name]=function(){ const r=f.apply(this,arguments); Promise.resolve(r).then(()=>setTimeout(()=>tell(what),0),()=>{}); return r; }; };
   wrap('renderAllDocs','tsukan'); wrap('buildAll','fd');
-  window.D03EMBED={version:'4.23', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
+  window.D03EMBED={version:'4.24', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
   ['invoiceInput','ivInput'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=iv; });
   setTimeout(()=>{ try{ searchInvoice(); }catch(e){} try{ loadInvoice(iv); }catch(e){} },0);   // 読むだけ (COMPASS GET) · 生成は担当が押す
 }
@@ -6548,7 +6552,7 @@ function d03AutoBoot(){
   const u=LEENAI.user||{};
   S.signerName=u.email?(SIGNER_MAP[String(u.email).toLowerCase()]||'PARK'):'PARK';
   let chain=Promise.resolve();
-  window.D03AUTO={version:'4.23', ready:Promise.resolve(true),
+  window.D03AUTO={version:'4.24', ready:Promise.resolve(true),
     run:function(o){ const p=chain.then(()=>d03aRun(o)); chain=p.catch(()=>{}); return p; }};   // 1 件ずつ順番に
 }
 
