@@ -752,7 +752,7 @@ if(D03_AUTO){
 LEENAI.init({
   sys:'D-03',
   name:'通関書類 / FINAL DOCUMENT',
-  version:'4.25',
+  version:'4.26',
   date:'2026-12-16',
   desc:'COMPASS のデータから IV・PL・S/I と FD 証明書類を作成します',
   graphScopes:['Sites.ReadWrite.All'],   // v4.14: FD 文字版 (FD_DATA) を Invoice フォルダへ保存 (新規作成だけ · 上書き 0)
@@ -2023,14 +2023,37 @@ function bene421Items(L, sec){ const txt=i=>i===sec.start?sec.first:L[i], idx=[]
 function bene421Parse(text){
   const L=bene421Raw(text); if(!L.filter(l=>!U421.PAGE.test(l)).join('').trim()) return {st:'ng', err:'raw'};
   const s46=bene421Secs(L).filter(s=>s.tag==='46A'); if(!s46.length) return {st:'ng', err:'46A'};
-  const I=bene421Items(L, s46[s46.length-1]), items=[];
-  I.items.forEach(x=>{ if(!U421.BENE.test(x.text)||U421.FT.test(x.text)) return; const m=x.text.match(U421.LEAD); if(!m) return;
+  const I=bene421Items(L, s46[s46.length-1]), items=[], A=bene426Ops(L), del={}, set={}, deleted=[];   // v4.26 (R96X3): Amend (46B) の 削除 · 変更
+  A.ops.forEach(o=>{ if(o.op==='del'){ del[o.n]=1; delete set[o.n]; } else { set[o.n]=o.text; delete del[o.n]; } });
+  const amendUnk=A.unk.slice(); if(A.ops.length&&I.how!=='num') amendUnk.push('46A の項目に番号が無いため Amend の '+A.ops.map(o=>o.n).join('・')+' 項を当てられません');
+  if(I.how==='num') I.items.forEach(x=>{ if(set[x.no]!=null){ x.text=sp421(set[x.no]); I.sec+=' '+x.text; } });
+  I.items.forEach(x=>{ if(I.how==='num'&&del[x.no]){ deleted.push(x.no); return; } if(!U421.BENE.test(x.text)||U421.FT.test(x.text)) return; const m=x.text.match(U421.LEAD); if(!m) return;
     let st=x.text.slice(m.index+m[0].length); const e=st.search(U421.END); if(e>0) st=st.slice(0,e); st=st.trim(); if(!st) return;
     items.push({no:x.no, lead:m[0].trim(), stmt:st, adv:U421.ADV.test(st), photo:U421.PHOTO.test(st)}); });
   const all=sp421(L.filter(l=>!U421.PAGE.test(l)).join(' ')), contract=[]; let c; U421.CONTRACT.lastIndex=0;
   while((c=U421.CONTRACT.exec(all))){ const v=sp421(c[1]).toUpperCase(); if(contract.indexOf(v)<0) contract.push(v); }
-  return {st:'ok', err:'', how:I.how, items, sec:I.sec, contract};
+  return {st:'ok', err:'', how:I.how, items, sec:I.sec, contract, deleted, amendUnk};
 }
+/* v4.26 (D-00 R96X3 · 決定 #118 · #52): L/C Amend (MT707) の 46B — 「UNDER FIELD 46A … POINT n, AMENDED TO : 文」 = 変更 · 「(PLEASE) DELETE 46A POINT n」 · /DELETE/ 「n. 文」 = 削除 · /ADD/ 「n. 文」
+   規則 = CONTRACT_SEND lc_req_lib 1.3 amendOps (= 書類ツール v0.49.6.58 amendOps58) と同じ · 決まり文句 (ALL OTHER TERMS …) は読み飛ばす · それ以外の文 = unk (画面に赤 · 黙って元の文を使わない)
+   前 (v4.25) = 46A の元の文のまま → Amend で消えた受益者証明 (例: 「PLEASE DELETE 46A POINT 4」) も作っていた */
+const U426={ SKIP:/^(?:ADD\s+)?ALL\s+OTHER\s+TERMS|REMAIN\s+UNCHANGED\.?$|^BEST\s+REGARDS|^TOS\s*-?\s*IMPORT|^ADD$|^\.$/i,
+  SET:/^UNDER\s+FIELD\s+46A\b[A-Z ]*?\bPOINT\s+(\d{1,2})\s*,?\s*(?:PLEASE\s+)?AMENDED(?:\s+TO)?\s*:?\s*(.*)$/i, DEL:/^(?:PLEASE\s+)?DELETE\s+(?:FIELD\s+)?46A\s+POINT\s+(\d{1,2})\s*\.?$/i, AT:/^UNDER\s+FIELD\s+46A\b[A-Z ]*?\bPOINT\s+(\d{1,2})\s*\.?$/i,
+  UNK:'L/C の Amend（46B）に TOOL が読めない文があります — 受益者証明を L/C 原文と Amend で確認してください: 「{p}」' };
+function bene426Ops(L){ const out={ops:[], unk:[]};
+  bene421Secs(L).filter(s=>s.tag==='46B').forEach(sec=>{ const lines=[]; for(let i=sec.start;i<sec.end;i++) if(!U421.PAGE.test(L[i])) lines.push(String(i===sec.start?sec.first:L[i]).trim());
+    while(lines.length&&!lines[lines.length-1]) lines.pop(); while(lines.length&&!lines[0]) lines.shift();
+    const blocks=[]; let mode='', buf=[];
+    lines.forEach(t=>{ const m=t.match(/^\/(REPALL|ADD|DELETE)\/$/i); if(m){ if(buf.length) blocks.push({mode, lines:buf}); mode=m[1].toLowerCase(); buf=[]; return; } buf.push(t); });
+    if(buf.length) blocks.push({mode, lines:buf});
+    blocks.forEach(b=>{ let at=null; b.lines.join('\n').split(/(?:^|\n)\.[ \t]*(?=\n|$)/).map(c=>c.replace(/\s+/g,' ').trim()).filter(Boolean).forEach(c=>{ let m;
+      if((m=c.match(U426.SET))){ const n=+m[1], t=m[2].replace(new RegExp('^'+n+'\\s*[.)]\\s*'),'').trim(); if(t) out.ops.push({op:'set', n, text:t}); else at=n; return; }
+      if((m=c.match(U426.DEL))){ out.ops.push({op:'del', n:+m[1]}); return; }
+      if((m=c.match(U426.AT))){ at=+m[1]; return; }
+      if((m=c.match(/^(\d{1,2})\s*[.)]\s*(\S.*)$/))&&(b.mode==='delete'||b.mode==='add'||at===+m[1])){ out.ops.push(b.mode==='delete'?{op:'del', n:+m[1]}:{op:'set', n:+m[1], text:m[2]}); at=null; return; }
+      if(at!=null&&b.mode!=='delete'){ out.ops.push({op:'set', n:at, text:c}); at=null; return; }
+      if(U426.SKIP.test(c)) return; out.unk.push(c.slice(0,160)); }); }); });
+  return out; }
 /* 機械の確かめ: 文が L/C 原文 46A の続いた一部か (空白の数だけ無視) */
 function bene421Check(stmt, b){ b=b||S._b421; const c=sp421(stmt); return !!(b&&b.st==='ok'&&c&&b.sec.indexOf(c)>=0); }
 /* L/C 原文を読む (読むだけ · 書類の番号 = 販売契約の番号 · 同じ契約で読めた/読み中なら もう一度は読まない) */
@@ -2052,7 +2075,8 @@ async function bene421Load(key){
 function bene421State(){ const b=S._b421;
   if(!b||b.st==='ng') return {ok:false, items:[], msg:V421.RAW_NG};
   if(b.st==='loading') return {ok:false, items:[], msg:V421.LOADING};
-  return {ok:true, items:b.items, msg:b.items.length?'':V421.NO_ITEM}; }
+  const am=(b.amendUnk||[]).map(p=>U426.UNK.replace('{p}',p)).join(' / ');   // v4.26 (R96X3): Amend を読めない = 赤 (黙って元の文を使わない)
+  return {ok:true, items:b.items, msg:[b.items.length?'':V421.NO_ITEM, am].filter(Boolean).join(' / ')}; }
 /* 証明の文 (一番上) の HTML · 文が原文の続いた一部でなければ 赤 (TOOL の誤り) */
 function bene421Html(items, warn, style){ return items.map(x=>{ if(!bene421Check(x.stmt)) warn.push(V421.CHECK_NG);
   return `<div class="bene-lc-stmt"${style?' style="'+style+'"':''}>${V421.LEAD}${_escH(x.stmt)}</div>`; }).join(''); }
@@ -6215,11 +6239,11 @@ async function d03aRun(o){
         d03aTextLayerLines(pdf,pg,PW*(1-K)/2,PW*K);   // 見えない文字の層 (検索 · コピー用 · 見た目は画像のまま) — v4.18: 行ごと · 本当の空白入り
       }
     }finally{ restore(); }
-    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.25 自動モード · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.26 自動モード · ✦ Powered by LEENAI Automation System'});
     const buf=pdf.output('arraybuffer');
     const u8=new Uint8Array(buf);
     const nw=S.containers.reduce((a,c)=>a+(c.crcf9_n_w||0),0);
-    return {ok:true, version:'4.25', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
+    return {ok:true, version:'4.26', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
       picks:P, warnings:W, si_avail:avail,
       info:{buyer_id:(S.saleContract||{})._cr49f_buyer_id_value||'', consignee:d03aCompany(siIv.crcf9_consignee), terms:(S.saleContract||{}).cr49f_terms_conditions||'',
             lc:hasLc, region_pod:regionPod, n_ct:S.containers.length, nw_kg:nw,
@@ -6350,7 +6374,7 @@ async function fdDataAutoSave(){
       pdf.addImage(cv.toDataURL('image/jpeg',0.88),'JPEG',ox,0,w,h,undefined,'FAST');
       d03aTextLayer(pdf,pg,ox,w);
     }
-    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.25 · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.26 · ✦ Powered by LEENAI Automation System'});
     const body=pdf.output('arraybuffer');
     // v4.15 (D2): その Invoice フォルダの最新 FD_DATA と 文字の層が同じなら 保存しない (ページを開き直しても)
     const last=fdDataLatest(iv,items);
@@ -6550,11 +6574,11 @@ function d03eMark(text){
 function d03EmbedBoot(){
   startTool();
   const iv=D03_EMBED.iv, P=D03_EMBED.parent;
-  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.25'}})); }catch(e){} };
+  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.26'}})); }catch(e){} };
   const wrap=(name,what)=>{ const f=window[name]; if(typeof f!=='function') return;
     window[name]=function(){ const r=f.apply(this,arguments); Promise.resolve(r).then(()=>setTimeout(()=>tell(what),0),()=>{}); return r; }; };
   wrap('renderAllDocs','tsukan'); wrap('buildAll','fd');
-  window.D03EMBED={version:'4.25', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
+  window.D03EMBED={version:'4.26', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
   ['invoiceInput','ivInput'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=iv; });
   setTimeout(()=>{ try{ searchInvoice(); }catch(e){} try{ loadInvoice(iv); }catch(e){} },0);   // 読むだけ (COMPASS GET) · 生成は担当が押す
 }
@@ -6562,7 +6586,7 @@ function d03AutoBoot(){
   const u=LEENAI.user||{};
   S.signerName=u.email?(SIGNER_MAP[String(u.email).toLowerCase()]||'PARK'):'PARK';
   let chain=Promise.resolve();
-  window.D03AUTO={version:'4.25', ready:Promise.resolve(true),
+  window.D03AUTO={version:'4.26', ready:Promise.resolve(true),
     run:function(o){ const p=chain.then(()=>d03aRun(o)); chain=p.catch(()=>{}); return p; }};   // 1 件ずつ順番に
 }
 
