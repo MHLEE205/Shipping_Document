@@ -752,7 +752,7 @@ if(D03_AUTO){
 LEENAI.init({
   sys:'D-03',
   name:'通関書類 / FINAL DOCUMENT',
-  version:'4.27',
+  version:'4.28',
   date:'2026-12-16',
   desc:'COMPASS のデータから IV・PL・S/I と FD 証明書類を作成します',
   graphScopes:['Sites.ReadWrite.All'],   // v4.14: FD 文字版 (FD_DATA) を Invoice フォルダへ保存 (新規作成だけ · 上書き 0)
@@ -2067,7 +2067,7 @@ async function bene421Load(key){
     const tok=await L.auth.token('graph'); if(!tok) throw new Error('Graph トークンなし');
     const r=await fetch(GRAPH_BASE+'drives/'+L.SP.DRIVE_ID+'/root:/'+(V421.DIR+key+'.txt').split('/').map(encodeURIComponent).join('/')+':/content',{headers:{Authorization:'Bearer '+tok}});
     if(!r.ok) throw new Error('SP '+r.status);
-    Object.assign(st, bene421Parse(await r.text()));
+    const _t428=await r.text(); Object.assign(st, bene421Parse(_t428)); st.x428=lc428Parse(_t428);   // v4.28 (R99ZB): Q&Q · Free Time · Contract No. も 同じ原文から
   }catch(e){ st.st='ng'; st.err=String((e&&e.message)||e).slice(0,80); }
   return st;
 }
@@ -2093,6 +2093,128 @@ function bene421Warn(panelId, msgs){
 function bene421ContractCheck(el, warn){ if(!el) return; const t=sp421(el.textContent).toUpperCase(), v=[]; let m; const rx=/CONTRACT\s*NUMBER\s*\(\s*([^()]+?)\s*\)/g;
   while((m=rx.exec(t))){ const x=m[1].replace(/\s+/g,''); if(v.indexOf(x)<0) v.push(x); }
   if(v.length>1) warn.push(V421.TWO_CONTRACT.replace('{n}', v.length).replace('{v}', v.join(' · '))); }
+
+/* ══════════════════════════════════════
+   v4.28 (D-00 R99ZB · REQ-62 · REQ-63 · 決定 #77 · #52 · #20 · ミツナリ M-233): 受益者証明と同じ規則 (L/C 原文 _READ/_text · 原文のまま) を
+   ① Q&Q — 46A の Q&Q の項目に 「CERTIFYING THAT …」 = 「WE HEREBY CERTIFY THAT 」 + 原文 · 「SPECIFICATION … 45A」 = 45A の SPECIFICATION の行 (+ HS CODE の行) を原文のまま
+   ② Free Time 証明 (未登録の判) — 46A の 「… BENEFICIARY CERTIFYING THAT … FREE TIME …」 = 「WE HEREBY CERTIFY THAT 」 + 原文 (船会社だけの L/C = 今まで通り N/A)
+   ③ 47A 「ALL REQUIRED DOCUMENTS MUST SHOW SALES CONTRACT NO. AND CONTRACT DATE」 = 証明書に 45A の 「SALES CONTRACT NO: … DATE …」 (無ければ · COMPASS と違えば L/C の値 + 黄 1 行)
+   書類にすでに同じ文がある = 足さない · 原文を読めない · 区切りが分からない = 足さない + 黄 1 行 (書類の枠の外 · 印刷 · FD_DATA に出ない · 記憶 · 推測で書かない)
+══════════════════════════════════════ */
+const V428={
+  RAW_NG:'L/C 原文を読めません — Q&Q · Free Time 証明 に L/C の文（SPECIFICATION · CERTIFYING THAT …）が要るか 確かめていません。L/C 原文を目で確認',
+  LOADING:'L/C 原文を読み込み中でした — Q&Q · Free Time 証明 の L/C の文を入れていません。少し待ってから もう一度 「生成」 してください',
+  SPEC_NG:'L/C 45A の SPECIFICATION を読めません — 目で確認',
+  CHECK_NG:'TOOL の誤り — Q&Q · Free Time 証明 の文が L/C 原文の続いた一部ではありません（印刷しないでください · 管理者に連絡）',
+  FT_NG:'L/C 原文 46A の Free Time 証明（BENEFICIARY CERTIFYING THAT …）を読めません — 今の文言のまま。L/C 原文を目で確認',
+  SC_DIFF:'COMPASS と L/C で Contract No. が違う — L/C の 「{l}」 を使いました（COMPASS 「{c}」）',
+  SC_NG:'L/C 47A は Contract No. と日付を求めていますが、L/C 45A に 「SALES CONTRACT NO … DATE …」 が見つかりません — 目で確認',
+  LEAD:'WE HEREBY CERTIFY THAT '
+};
+const U428={
+  QQ:/^(?:(?:SIGNED|ORIGINAL)\s+)*(?:CERTIFICATES?\s+OF\s+(?:QUALITY|QUANTITY)|(?:QUALITY|QUANTITY)\s+(?:AND|&)\s+(?:QUALITY|QUANTITY)\s+CERTIFICATES?|QUALITY\s+CERTIFICATES?)\b/i,
+  SPEC45:/SPECIFICATIONS?\b[\s\S]*\b(?:FIELD\s+)?45A\b/i, SPEC:/\bSPECIFICATIONS?\s*:/i,
+  HS:/\bH\.?\s?S\.?\s*CODE(?:\s*NO\.?)?\s*:?/i,
+  HEAD:/^\+?\s*(?:H\.?\s?S\.?\s*CODE|COUNTRY\s+OF\s+ORIGIN|ORIGIN|PACKING|QUANTITY|UNIT\s+PRICE|PRICE|TOTAL\s+(?:AMOUNT|VALUE|QUANTITY)|AMOUNT|TRADE\s+TERMS?|PRICE\s+TERMS?|DELIVERY\s+TERMS?|INCOTERMS?|SHIPMENT|OTHER\s+(?:TERMS|DETAILS|CONDITIONS)|COMMODITY|DESCRIPTION|MARKING|TOLERANCE|PAYMENT|SALES\s+CONTRACT|PURCHASE\s+ORDER|CONTRACT)\b/i,
+  MID:/\s(?=(?:H\.?\s?S\.?\s*CODE|COUNTRY\s+OF\s+ORIGIN|PACKING|QUANTITY|UNIT\s+PRICE|TOTAL\s+AMOUNT|TRADE\s+TERMS?)\s*:)/i,
+  BENE:/BENEFICIAR(?:Y|IES)|\bBEN'?S\b|\bBENE\b/i,
+  SC47:/ALL\s+(?:THE\s+)?(?:REQUIRED\s+)?DOCUMENTS?\s+(?:AND\s+DRAFTS?\s+)?MUST\s+(?:SHOW|INDICATE|BEAR|MENTION|STATE)\b[^.;]{0,40}?\bCONTRACT\s+(?:NO\b|NUMBER)/i,
+  SC45:/\b(SALES\s+CONTRACT\s+(?:NO\b\.?|NUMBER)\s*:?\s*([A-Z0-9][A-Z0-9.\/\-]*?)\.?\s+DATED?\s*:?\s*(\d{1,2}(?:ST|ND|RD|TH)?\s+[A-Z]{3,9}\.?\s*,?\s*\d{4}|[A-Z]{3,9}\.?\s+\d{1,2}(?:ST|ND|RD|TH)?\s*,?\s*\d{4}|\d{1,4}[\/.\-]\d{1,2}[\/.\-]\d{2,4}))/i
+};
+function n428(s){ return String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,''); }
+/* _text の中身 → {st, items (46A · Amend 反映), s45 (行), s45t, s47t, sec46} */
+function lc428Parse(text){
+  const L=bene421Raw(text); if(!L.filter(l=>!U421.PAGE.test(l)).join('').trim()) return {st:'ng', err:'raw'};
+  const secs=bene421Secs(L), s46=secs.filter(s=>s.tag==='46A'); if(!s46.length) return {st:'ng', err:'46A'};
+  const I=bene421Items(L, s46[s46.length-1]), A=bene426Ops(L), del={}, set={};
+  A.ops.forEach(o=>{ if(o.op==='del'){ del[o.n]=1; delete set[o.n]; } else { set[o.n]=o.text; delete del[o.n]; } });
+  let sec46=I.sec; const items=[];
+  I.items.forEach(x=>{ let t=x.text; if(I.how==='num'&&set[x.no]!=null){ t=sp421(set[x.no]); sec46+=' '+t; } if(I.how==='num'&&del[x.no]) return; items.push({no:x.no, text:t}); });
+  const lines=tag=>{ const out=[]; secs.filter(s=>s.tag===tag).forEach(s=>{ for(let i=s.start;i<s.end;i++) if(!U421.PAGE.test(L[i])) out.push(String(i===s.start?s.first:L[i])); }); return out; };
+  const s45=lines('45A'), s47=lines('47A');
+  return {st:'ok', err:'', items, sec46, s45, s45t:sp421(s45.join(' ')), s47t:sp421(s47.join(' '))};
+}
+function x428State(){ const b=S._b421;
+  if(!b||b.st==='ng'||!b.x428||b.x428.st!=='ok') return {ok:false, msg:(b&&b.st==='loading')?V428.LOADING:V428.RAW_NG};
+  if(b.st==='loading') return {ok:false, msg:V428.LOADING};
+  return {ok:true, x:b.x428}; }
+/* 「CERTIFYING THAT」 の後 · 項目の終わりまで (受益者証明と同じ終わり) */
+function stmt428(text){ const m=String(text||'').match(U421.LEAD); if(!m) return ''; let st=text.slice(m.index+m[0].length); const e=st.search(U421.END); if(e>0) st=st.slice(0,e); return st.trim(); }
+/* 45A の SPECIFICATION の行 (+ HS CODE の行) → {ok, lines:[…]} · 区切り = 次の見出し (+ の行 · COUNTRY OF ORIGIN · PACKING …) · 「.」 の行 · 45A の終わり */
+function spec428(x){
+  const L=x.s45, out=[]; let k=-1, m=null;
+  for(let i=0;i<L.length;i++){ m=L[i].match(U428.SPEC); if(m){ k=i; break; } }
+  if(k<0) return {ok:false, lines:[]};
+  const bullet=/^\s*\+(?!\+)/.test(L[k]);
+  let first=L[k].slice(m.index); const mid=first.slice(1).search(U428.MID); let stop=false; if(mid>=0){ first=first.slice(0,mid+1); stop=true; }
+  let cur=sp421(first); const sub=[];
+  for(let j=k+1;!stop&&j<L.length;j++){ const t=String(L[j]).trim(); if(!t) continue;
+    if(/^\.$/.test(t)||U428.HEAD.test(t)||(bullet&&/^\+(?!\+)/.test(t))) break;
+    if(/^(?:\+\+|-\s|•|\(?[a-z0-9]\)\s)/i.test(t)){ if(cur) sub.push(cur); cur=sp421(t.replace(/^\+\+\s*/,'')); continue; }
+    cur=sp421(cur+' '+t); }
+  if(cur) sub.push(cur);
+  const head=sp421(sub[0]||'').replace(/[\s;,]+$/,'');
+  if(!head||/^SPECIFICATIONS?\s*:?$/i.test(head)&&sub.length<2) return {ok:false, lines:[]};
+  sub.forEach(v=>out.push(v.replace(/[\s;,]+$/,'')));
+  const hs=L.map(l=>{ const h=l.match(U428.HS); if(!h) return ''; let v=l.slice(h.index); const e=v.slice(1).search(U428.MID); if(e>=0) v=v.slice(0,e+1); return sp421(v).replace(/[\s;,.]+$/,''); }).filter(v=>/\d{4}/.test(v))[0];
+  if(hs&&!out.some(v=>v.indexOf(hs)>=0)) out.push(hs);
+  return {ok:out.every(v=>x.s45t.indexOf(v)>=0), lines:out};
+}
+/* 黄 1 行 (書類の枠の外 · 印刷 · FD_DATA に出ない) */
+function w428Warn(panelId, msgs){
+  const p=document.getElementById(panelId); if(!p) return;
+  let w=p.querySelector(':scope > .w428-warn'); const list=[...new Set((msgs||[]).filter(Boolean))];
+  if(!list.length){ if(w) w.remove(); return; }
+  if(!w){ w=document.createElement('div'); w.className='w428-warn no-print'; w.style.cssText='color:#7a5b00;background:#fff4c2;border:1px solid #e0b800;border-radius:6px;font-weight:700;font-size:12px;margin:4px 0 6px;padding:6px 10px;';
+    const c=p.querySelector(':scope > [id$="-content"]')||p.querySelector(':scope > .cert-wrap'); if(c) p.insertBefore(w, c); else p.appendChild(w); }
+  w.innerHTML=list.map(m=>'⚠ '+_escH(m)).join('<br>');
+}
+/* ① Q&Q (renderQQGeneric の後) — 足した行 = 一番上の CONFIRM の下 */
+function qq428Apply(){
+  const el=document.getElementById('doc-qq'); if(!el) return [];
+  const st=x428State(), warn=[];
+  if(!st.ok){ w428Warn('panel-qq',[st.msg]); return [st.msg]; }
+  const x=st.x, it=x.items.find(i=>U428.QQ.test(i.text)&&!U421.FT.test(i.text));
+  const add=[], have=()=>n428(el.textContent);
+  if(it){
+    const stm=stmt428(it.text);
+    if(stm){ const v=V428.LEAD+stm; if(x.sec46.indexOf(sp421(stm))<0) warn.push(V428.CHECK_NG); else if(have().indexOf(n428(stm))<0) add.push({t:v}); }
+    if(U428.SPEC45.test(it.text)){ const sp=spec428(x);
+      if(!sp.ok) warn.push(V428.SPEC_NG); else sp.lines.forEach(v=>{ if(have().indexOf(n428(v))<0) add.push({t:v}); }); }
+  }
+  const sc=sc428(x); if(sc&&sc.line&&(have().indexOf(n428(sc.no))<0||have().indexOf(n428(sc.date))<0)) add.push({t:sc.line, end:true}); else if(sc&&sc.ng) warn.push(sc.ng);
+  if(sc&&sc.line){ const cm=String(el.textContent).match(/CORRESPOND\s+TO\s+THE\s+CONTRACT\s+NO\.?\s*([A-Z0-9][A-Z0-9.\/\-]*[A-Z0-9])/i); if(cm&&n428(cm[1])!==n428(sc.no)) warn.push(V428.SC_DIFF.replace('{l}',sc.line).replace('{c}',cm[1])); }
+  const top=add.filter(a=>!a.end), end=add.filter(a=>a.end);
+  if(top.length){ const c=el.querySelector('.cert-confirm-bold'); const d=document.createElement('div'); d.className='qq428-lc'; d.style.cssText='margin:6px 0 2px;font-size:12.5px;';
+    d.innerHTML=top.map(a=>`<div>${_escH(a.t)}</div>`).join('');
+    if(c&&c.nextSibling) c.parentNode.insertBefore(d, c.nextSibling); else el.appendChild(d); }
+  if(end.length){ const sp=el.querySelector('.cert-spacer'); end.forEach(a=>{ const d=document.createElement('div'); d.className='cert-bottom qq428-sc'; d.textContent=a.t; if(sp) sp.parentNode.insertBefore(d, sp); else el.appendChild(d); }); }
+  w428Warn('panel-qq',warn); return warn;
+}
+/* ② Free Time 証明 (未登録の判) — L/C 原文の 「… BENEFICIARY CERTIFYING THAT …」 → {ok, stmt} / null (L/C に無い · 船会社だけ) */
+function ft428(){
+  const st=x428State(); if(!st.ok) return {ok:false, msg:st.msg};
+  const it=st.x.items.find(i=>U421.FT.test(i.text)&&/CERTIF/i.test(i.text)&&U428.BENE.test(i.text.split(U421.LEAD)[0]||''));
+  if(!it) return null;
+  const stm=stmt428(it.text); if(!stm) return {ok:false, msg:V428.FT_NG};
+  if(st.x.sec46.indexOf(sp421(stm))<0) return {ok:false, msg:V428.CHECK_NG};
+  return {ok:true, stmt:stm};
+}
+/* ③ 47A が Contract No. と日付を求める L/C → 45A の 「SALES CONTRACT NO: … DATE …」 (原文のまま) / null (求めていない) */
+function sc428(x){
+  if(!x){ const st=x428State(); if(!st.ok) return null; x=st.x; }
+  if(!U428.SC47.test(x.s47t)) return null;
+  const m=x.s45t.match(U428.SC45); if(!m) return {ng:V428.SC_NG};
+  return {line:sp421(m[1]).replace(/[\s.;,]+$/,''), no:m[2], date:m[3]};
+}
+/* 受益者証明 · Free Time 証明 (lcCertDocHtml) の参照行 — COMPASS の行に L/C の番号 · 日付が無い = L/C の行 (違う番号 = 黄) */
+function sc428Ref(ref, warn){
+  const sc=sc428(); if(!sc) return ref; if(sc.ng){ warn.push(sc.ng); return ref; }
+  const r=n428(ref); if(ref&&r.indexOf(n428(sc.no))>=0&&r.indexOf(n428(sc.date))>=0) return ref;
+  const cm=String(ref||'').match(/CONTRACT\s*NO\.?\s*:?\s*([A-Z0-9][A-Z0-9.\/\-]*[A-Z0-9])/i);
+  if(cm&&n428(cm[1])!==n428(sc.no)) warn.push(V428.SC_DIFF.replace('{l}',sc.line).replace('{c}',sp421(ref)));
+  return sc.line;
+}
 
 /* ══════════
    Bene Cert (SAIGON)
@@ -2751,7 +2873,10 @@ function getCompassFreeTimeText(){
 /* COMPASS S/I の crcf9_all から「SALES CONTRACT NO.… DATED …」「PURCHASE ORDER NO.… DATE …」を抽出 */
 function getContractRefLine(){
   const _srcs=[S.allText].concat((S.siList||[]).map(si=>si&&si.crcf9_all)).filter(Boolean).join('\n'); // v3.43
-  for(const line of String(_srcs).split(/\r?\n/)){
+  const _ls=String(_srcs).split(/\r?\n/);
+  for(let _i=0;_i<_ls.length;_i++){
+    let line=_ls[_i];
+    if(/(?:SALES\s+CONTRACT|PURCHASE\s+ORDER|CONTRACT)\s*NO\.?\s*:?\s*$/i.test(line)&&_ls[_i+1]&&_ls[_i+1].trim()) line=line.replace(/\s+$/,'')+' '+_ls[_i+1].trim();   // v4.28 (R99ZB · REQ-62): 「SALES CONTRACT NO:」 で改行 = 次の行が番号 (前は 「NO:」 だけを拾った)
     const m=line.match(/((?:SALES\s+CONTRACT|PURCHASE\s+ORDER|CONTRACT)\s*NO\.?\s*:?\s*\S+(?:.*?\bDATED?\b\s+[^\n]*?)?)\.?\s*$/i);
     if(m) return m[1].trim().toUpperCase();
   }
@@ -2808,7 +2933,8 @@ function applyGenericImporterIdentity(){
 function lcCertDocHtml(declHtml, lead){   // v4.21: lead = 文の前 (省略 = 今まで通り 「WE, LEENEAR CORPORATION HEREBY DECLARE THAT:」)
   const bk=S.booking;
   const lc=getLcNo();
-  const ref=getContractRefLine();
+  const _w428=[]; const ref=sc428Ref(getContractRefLine(), _w428);   // v4.28 (R99ZB · REQ-62): 47A 「MUST SHOW SALES CONTRACT NO. AND CONTRACT DATE」 = L/C 45A の行
+  if(S._lcCertWarn) _w428.forEach(m=>{ if(S._lcCertWarn.indexOf(m)<0) S._lcCertWarn.push(m); });
   const refHtml=ref?_escH(ref):'<span style="color:#c00;font-weight:700;">⚠ 参照行 (SALES CONTRACT / PURCHASE ORDER) 未取得 — COMPASS S/I を確認</span>';
   let importerBlock=`${S.importerName||'—'}<br>${S.importerAddr||''}`;
   if(S.importerTel||S.importerFax){
@@ -2902,7 +3028,11 @@ function renderLcDrivenCerts(){
       S._lcCertWarn.push('Free Time 文言を LC JSON の要約から作成しました — LC 原文と照合してください。');
     }
     ensureFtPanel();
-    if(!ftText){
+    const _f428=ft428();   // v4.28 (R99ZB · REQ-62): 46A 「… BENEFICIARY CERTIFYING THAT …」 = 「WE HEREBY CERTIFY THAT 」 + 原文 (受益者証明と同じ)
+    if(_f428&&_f428.ok){
+      document.getElementById('doc-ft').innerHTML=lcCertDocHtml(`<div class="bene-lc-stmt" style="margin:6px 0;">${V428.LEAD}${_escH(_f428.stmt)}</div>`, '');
+      updateBadge('b-ft','✓');
+    } else if(!ftText){
       document.getElementById('doc-ft').innerHTML=redPanel('LC 46A の Free Time 文言を抽出できません: '+r.freeTime.raw);
       updateBadge('b-ft','⚠');
       S._lcCertWarn.push('Free Time 証明書の文言を LC 46A / COMPASS から取得できません。');
@@ -2911,8 +3041,9 @@ function renderLcDrivenCerts(){
       updateBadge('b-ft','✓');
     }
   }
+  { const _f=r.loaded&&r.freeTime?ft428():null; w428Warn('panel-ft', _f&&!_f.ok?[_f.msg]:[]); }
   if((r.bene.length>0&&r.bene[0].text)||(r.freeTime)){
-    if(!getContractRefLine()) S._lcCertWarn.push('参照行 (SALES CONTRACT / PURCHASE ORDER) を COMPASS S/I の crcf9_all から取得できません。書類に警告を表示しています。');
+    if(!getContractRefLine()&&!(sc428()||{}).line) S._lcCertWarn.push('参照行 (SALES CONTRACT / PURCHASE ORDER) を COMPASS S/I の crcf9_all から取得できません。書類に警告を表示しています。');
   }
 }
 function _lcWarnText(){
@@ -4111,6 +4242,7 @@ function renderQQGeneric(){
     ${allBlock}
     <div class="cert-spacer"></div>
     ${certSig()}`;
+  qq428Apply();   // v4.28 (R99ZB · REQ-63): L/C 46A の Q&Q の文 · 45A SPECIFICATION (原文のまま · 無い L/C = 何も足さない)
 }
 
 /* ══════════════════════════════════════
@@ -6242,11 +6374,11 @@ async function d03aRun(o){
         d03aTextLayerLines(pdf,pg,PW*(1-K)/2,PW*K);   // 見えない文字の層 (検索 · コピー用 · 見た目は画像のまま) — v4.18: 行ごと · 本当の空白入り
       }
     }finally{ restore(); }
-    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.27 自動モード · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.28 自動モード · ✦ Powered by LEENAI Automation System'});
     const buf=pdf.output('arraybuffer');
     const u8=new Uint8Array(buf);
     const nw=S.containers.reduce((a,c)=>a+(c.crcf9_n_w||0),0);
-    return {ok:true, version:'4.27', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
+    return {ok:true, version:'4.28', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
       picks:P, warnings:W, si_avail:avail,
       info:{buyer_id:(S.saleContract||{})._cr49f_buyer_id_value||'', consignee:d03aCompany(siIv.crcf9_consignee), terms:(S.saleContract||{}).cr49f_terms_conditions||'',
             lc:hasLc, region_pod:regionPod, n_ct:S.containers.length, nw_kg:nw,
@@ -6377,7 +6509,7 @@ async function fdDataAutoSave(){
       pdf.addImage(cv.toDataURL('image/jpeg',0.88),'JPEG',ox,0,w,h,undefined,'FAST');
       d03aTextLayer(pdf,pg,ox,w);
     }
-    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.27 · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.28 · ✦ Powered by LEENAI Automation System'});
     const body=pdf.output('arraybuffer');
     // v4.15 (D2): その Invoice フォルダの最新 FD_DATA と 文字の層が同じなら 保存しない (ページを開き直しても)
     const last=fdDataLatest(iv,items);
@@ -6577,11 +6709,11 @@ function d03eMark(text){
 function d03EmbedBoot(){
   startTool();
   const iv=D03_EMBED.iv, P=D03_EMBED.parent;
-  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.27'}})); }catch(e){} };
+  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.28'}})); }catch(e){} };
   const wrap=(name,what)=>{ const f=window[name]; if(typeof f!=='function') return;
     window[name]=function(){ const r=f.apply(this,arguments); Promise.resolve(r).then(()=>setTimeout(()=>tell(what),0),()=>{}); return r; }; };
   wrap('renderAllDocs','tsukan'); wrap('buildAll','fd');
-  window.D03EMBED={version:'4.27', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
+  window.D03EMBED={version:'4.28', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
   ['invoiceInput','ivInput'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=iv; });
   setTimeout(()=>{ try{ searchInvoice(); }catch(e){} try{ loadInvoice(iv); }catch(e){} },0);   // 読むだけ (COMPASS GET) · 生成は担当が押す
 }
@@ -6589,7 +6721,7 @@ function d03AutoBoot(){
   const u=LEENAI.user||{};
   S.signerName=u.email?(SIGNER_MAP[String(u.email).toLowerCase()]||'PARK'):'PARK';
   let chain=Promise.resolve();
-  window.D03AUTO={version:'4.27', ready:Promise.resolve(true),
+  window.D03AUTO={version:'4.28', ready:Promise.resolve(true),
     run:function(o){ const p=chain.then(()=>d03aRun(o)); chain=p.catch(()=>{}); return p; }};   // 1 件ずつ順番に
 }
 
