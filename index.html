@@ -752,7 +752,7 @@ if(D03_AUTO){
 LEENAI.init({
   sys:'D-03',
   name:'通関書類 / FINAL DOCUMENT',
-  version:'4.29',
+  version:'4.30',
   date:'2026-12-16',
   desc:'COMPASS のデータから IV・PL・S/I と FD 証明書類を作成します',
   graphScopes:['Sites.ReadWrite.All'],   // v4.14: FD 文字版 (FD_DATA) を Invoice フォルダへ保存 (新規作成だけ · 上書き 0)
@@ -1772,7 +1772,7 @@ function ensureDocPanels(){
     const el=document.getElementById(cid);
     if(el&&!el.querySelector('#'+_DOC_PANELS[cid])&&_docPanelOrig[cid]) el.innerHTML=_docPanelOrig[cid];
   }
-  document.querySelectorAll('.b421-warn').forEach(w=>w.remove());   // v4.22: 前の Invoice の 受益者証明の赤の行を消してから生成
+  document.querySelectorAll('.b421-warn,.w428-warn').forEach(w=>w.remove());   // v4.22: 前の Invoice の 受益者証明の赤の行を消してから生成 · v4.30 (R99ZD): 黄 (w428) も
 }
 function restoreSaigonPanels(){
   hideTab('esl');
@@ -4664,6 +4664,10 @@ function renderBeneCertSK(){
 
   // PO NO. → COMPASS crcf9_po_vo (LC JSON 불필요)
   const poNo=S.poVo||'—';
+  // v4.30 (R99ZD · #77 · #52 · M-240): 46A 「… BENEFICIARY CERTIFYING THAT … FREE TIME …」 = 「WE HEREBY CERTIFY THAT 」 + 原文 (SAIGON · 未登録と同じ ft428) · L/C の無い S/I (T/T) · 文が無い L/C = 今まで通り
+  const _f428=String(S.siHeader?.cr49f_lc_no||'').trim()?ft428():null;
+  const skDecl=(_f428&&_f428.ok)?`<span class="ft428-lc">${V428.LEAD}${_escH(_f428.stmt)}</span>`:`WE, LEENEAR CORPORATION HEREBY DECLARE THAT:<br>
+      14 DAYS FREE TIME DEMURRAGE AND DETENTION COMBINED`;
 
   document.getElementById('doc-bene').innerHTML=`
     ${certHeader()}
@@ -4692,8 +4696,7 @@ function renderBeneCertSK(){
     </div>
 
     <div style="margin:18px 0 18px 20px;font-size:12.5px;line-height:1.7;">
-      WE, LEENEAR CORPORATION HEREBY DECLARE THAT:<br>
-      14 DAYS FREE TIME DEMURRAGE AND DETENTION COMBINED
+      ${skDecl}
     </div>
 
     <div style="font-size:12.5px;line-height:1.8;margin-top:10px;">
@@ -4704,6 +4707,7 @@ function renderBeneCertSK(){
     ${certBottom()}
     <div class="cert-spacer"></div>
     ${certSig()}`;
+  w428Warn('panel-bene', _f428&&!_f428.ok?[_f428.msg]:[]);   // v4.30 (R99ZD): 読めない = 今の文言のまま + 黄 1 行 (書類の枠の外 · 印刷 · FD_DATA に出ない)
 }
 
 /* ══════════════════════════════════════
@@ -6377,11 +6381,11 @@ async function d03aRun(o){
         d03aTextLayerLines(pdf,pg,PW*(1-K)/2,PW*K);   // 見えない文字の層 (検索 · コピー用 · 見た目は画像のまま) — v4.18: 行ごと · 本当の空白入り
       }
     }finally{ restore(); }
-    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.29 自動モード · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.30 自動モード · ✦ Powered by LEENAI Automation System'});
     const buf=pdf.output('arraybuffer');
     const u8=new Uint8Array(buf);
     const nw=S.containers.reduce((a,c)=>a+(c.crcf9_n_w||0),0);
-    return {ok:true, version:'4.29', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
+    return {ok:true, version:'4.30', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
       picks:P, warnings:W, si_avail:avail,
       info:{buyer_id:(S.saleContract||{})._cr49f_buyer_id_value||'', consignee:d03aCompany(siIv.crcf9_consignee), terms:(S.saleContract||{}).cr49f_terms_conditions||'',
             lc:hasLc, region_pod:regionPod, n_ct:S.containers.length, nw_kg:nw,
@@ -6512,7 +6516,7 @@ async function fdDataAutoSave(){
       pdf.addImage(cv.toDataURL('image/jpeg',0.88),'JPEG',ox,0,w,h,undefined,'FAST');
       d03aTextLayer(pdf,pg,ox,w);
     }
-    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.29 · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.30 · ✦ Powered by LEENAI Automation System'});
     const body=pdf.output('arraybuffer');
     // v4.15 (D2): その Invoice フォルダの最新 FD_DATA と 文字の層が同じなら 保存しない (ページを開き直しても)
     const last=fdDataLatest(iv,items);
@@ -6712,11 +6716,11 @@ function d03eMark(text){
 function d03EmbedBoot(){
   startTool();
   const iv=D03_EMBED.iv, P=D03_EMBED.parent;
-  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.29'}})); }catch(e){} };
+  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.30'}})); }catch(e){} };
   const wrap=(name,what)=>{ const f=window[name]; if(typeof f!=='function') return;
     window[name]=function(){ const r=f.apply(this,arguments); Promise.resolve(r).then(()=>setTimeout(()=>tell(what),0),()=>{}); return r; }; };
   wrap('renderAllDocs','tsukan'); wrap('buildAll','fd');
-  window.D03EMBED={version:'4.29', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
+  window.D03EMBED={version:'4.30', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
   ['invoiceInput','ivInput'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=iv; });
   setTimeout(()=>{ try{ searchInvoice(); }catch(e){} try{ loadInvoice(iv); }catch(e){} },0);   // 読むだけ (COMPASS GET) · 生成は担当が押す
 }
@@ -6724,7 +6728,7 @@ function d03AutoBoot(){
   const u=LEENAI.user||{};
   S.signerName=u.email?(SIGNER_MAP[String(u.email).toLowerCase()]||'PARK'):'PARK';
   let chain=Promise.resolve();
-  window.D03AUTO={version:'4.29', ready:Promise.resolve(true),
+  window.D03AUTO={version:'4.30', ready:Promise.resolve(true),
     run:function(o){ const p=chain.then(()=>d03aRun(o)); chain=p.catch(()=>{}); return p; }};   // 1 件ずつ順番に
 }
 
