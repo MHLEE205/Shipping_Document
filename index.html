@@ -752,7 +752,7 @@ if(D03_AUTO){
 LEENAI.init({
   sys:'D-03',
   name:'通関書類 / FINAL DOCUMENT',
-  version:'4.31',
+  version:'4.32',
   date:'2026-12-16',
   desc:'COMPASS のデータから IV・PL・S/I と FD 証明書類を作成します',
   graphScopes:['Sites.ReadWrite.All'],   // v4.14: FD 文字版 (FD_DATA) を Invoice フォルダへ保存 (新規作成だけ · 上書き 0)
@@ -1924,6 +1924,7 @@ function getCommonItems(){
 ══════════ */
 function renderQQ(){
   const bk=S.booking;
+  blank246('panel-qq',['bl','pol','qty']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const sc=S.saleContract;
   const contractNo=S.poVo||sc?.cr49f_sale_contract_no||'—';
   const invoiceNo=bk.cr49f_invoice_no;
@@ -1956,6 +1957,7 @@ function renderQQ(){
 ══════════ */
 function renderCO(){
   const bk=S.booking;
+  blank246('panel-co',['bl','pol','qty']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const invoiceNo=bk.cr49f_invoice_no;
   const etdStr=fmtDateEn(getEtd(bk));
   const etaStr=fmtDateEn(getEta(bk));
@@ -2160,14 +2162,26 @@ function spec428(x){
   if(hs&&!out.some(v=>v.indexOf(hs)>=0)) out.push(hs);
   return {ok:out.every(v=>x.s45t.indexOf(v)>=0), lines:out};
 }
-/* 黄 1 行 (書類の枠の外 · 印刷 · FD_DATA に出ない) */
-function w428Warn(panelId, msgs){
+/* 黄 1 行 (書類の枠の外 · 印刷 · FD_DATA に出ない) · v4.32 (R99ZG · M-246): key = 黄の出どころ (Free Time の文 · COMPASS 未入力) — 同じ欄の 別の key の行は消さず 合わせて出す (key を使わない呼び出し = 今まで通り) */
+function w428Warn(panelId, msgs, key){
   const p=document.getElementById(panelId); if(!p) return;
-  let w=p.querySelector(':scope > .w428-warn'); const list=[...new Set((msgs||[]).filter(Boolean))];
+  let w=p.querySelector(':scope > .w428-warn'); const by=Object.assign({}, w&&w._w246); by[key||'']=(msgs||[]).filter(Boolean);
+  const list=[...new Set(Object.keys(by).reduce((a,k)=>a.concat(by[k]),[]))];
   if(!list.length){ if(w) w.remove(); return; }
   if(!w){ w=document.createElement('div'); w.className='w428-warn no-print'; w.style.cssText='color:#7a5b00;background:#fff4c2;border:1px solid #e0b800;border-radius:6px;font-weight:700;font-size:12px;margin:4px 0 6px;padding:6px 10px;';
     const c=p.querySelector(':scope > [id$="-content"]')||p.querySelector(':scope > .cert-wrap'); if(c) p.insertBefore(w, c); else p.appendChild(w); }
+  w._w246=by;
   w.innerHTML=list.map(m=>'⚠ '+_escH(m)).join('<br>');
+}
+/* v4.32 (R99ZG · REQ-65 · #52 · M-246): 船積み前で COMPASS に B/L No. · Port of Loading · 梱数 (コンテナ) が未入力のまま 証明書を作った時 = その欄を使う書類の上に 黄 1 行 (未入力の欄だけ並べる · 書類の字 「—」 · 「0 BALES」 は今まで通り · 印刷 · FD_DATA に出ない) */
+const V246={BL:'B/L No.', POL:'Port of Loading', QTY:'Quantity', MSG:'COMPASS に未入力: {f} — 船積み後 COMPASS に入ってから作り直してください'};
+function blank246(panelId, use){
+  const bk=S.booking||{}, miss=[];
+  if(use.indexOf('bl')>=0&&!String(bk.cr49f_bl_number||'').trim()) miss.push(V246.BL);
+  if(use.indexOf('pol')>=0&&!String(bk.crcf9_bl_pol_text||'').trim()) miss.push(V246.POL);
+  if(use.indexOf('qty')>=0&&(!(S.containers&&S.containers.length)||!Number(S.totalBales||0))) miss.push(V246.QTY);
+  w428Warn(panelId, miss.length?[V246.MSG.replace('{f}',miss.join(' · '))]:[], 'blank246');
+  return miss;
 }
 /* ① Q&Q (renderQQGeneric の後) — 足した行 = 一番上の CONFIRM の下 */
 function qq428Apply(){
@@ -2221,6 +2235,7 @@ function sc428Ref(ref, warn){
 ══════════ */
 function renderBeneCert(){
   const bk=S.booking;
+  blank246('panel-bene',['bl']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const invoiceNo=bk.cr49f_invoice_no;
   const issuanceDate=fmtDateEn(getEtd(bk));
   const blDateTime=makeEmailSentTime(bk); // 発送日時 (B/L Date + 17時台 · 分は Invoice 番号で固定)
@@ -3142,6 +3157,7 @@ function aspexDocHeader(){
 ══════════════════════════════ */
 function renderESL(){
   const bk=S.booking;
+  blank246('panel-esl',['pol','qty']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const sc=S.saleContract;
   const contractNo=sc?.cr49f_sale_contract_no||S.poVo||'—';
   const invoiceNo=bk.cr49f_invoice_no;
@@ -3981,6 +3997,7 @@ function renderBeneCertMegaSurya(){
 ══════════════════════════════════════ */
 function renderCOOMegaSurya(){
   const bk=S.booking;
+  blank246('panel-co',['bl','pol','qty']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const invoiceNo=bk.cr49f_invoice_no;
   const etd=fmtDateEn(getEtd(bk));
   const eta=fmtDateEn(getEta(bk));
@@ -4103,6 +4120,7 @@ function renderCOOMegaSurya(){
 ══════════════════════════════════════ */
 function renderESLMegaSurya(){
   const bk=S.booking;
+  blank246('panel-esl',['pol','qty']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const sc=S.saleContract;
   const contractNo=sc?.cr49f_sale_contract_no||S.poVo||'—';
   const invoiceNo=bk.cr49f_invoice_no;
@@ -4192,6 +4210,7 @@ function eslMegaSuryaRefRows(){
 ══════════════════════════════════════ */
 function renderQQGeneric(){
   const bk=S.booking;
+  blank246('panel-qq',['bl','pol','qty']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const sc=S.saleContract;
   const contractNo=S.poVo||sc?.cr49f_sale_contract_no||'—';
   const invoiceNo=bk.cr49f_invoice_no;
@@ -4263,6 +4282,7 @@ function renderQQGeneric(){
 ══════════════════════════════════════ */
 function renderBeneCertDT(){
   const bk=S.booking;
+  blank246('panel-bene',['bl']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const invoiceNo=bk.cr49f_invoice_no;
   const issuanceDate=fmtDateEn(getEtd(bk));
   const etdStr=fmtDateEn(getEtd(bk));
@@ -4348,6 +4368,7 @@ function renderBeneCertDT(){
 ══════════════════════════════════════════════════════════ */
 function renderBeneCertMailNXM(){
   const bk=S.booking;
+  blank246('panel-bene-mail',['bl','pol']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const invoiceNo=bk.cr49f_invoice_no;
   const issuanceDate=fmtDateEn(getEtd(bk));
   const blDateTime=makeEmailSentTime(bk);
@@ -4476,6 +4497,7 @@ function emailSentMinute(iv){
 }
 function renderBeneCertSimple(){
   const bk=S.booking;
+  blank246('panel-bene',['bl']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const invoiceNo=bk.cr49f_invoice_no;
   const issuanceDate=fmtDateEn(getEtd(bk));
   const blDateTime=makeEmailSentTime(bk);
@@ -4528,6 +4550,7 @@ function renderBeneCertSimple(){
 ══════════════════════════════════════ */
 function renderBeneCertXSD(){
   const bk=S.booking;
+  blank246('panel-bene',['bl']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const sc=S.saleContract;
   const invoiceNo=bk.cr49f_invoice_no;
   const etd=getEtd(bk);
@@ -4661,6 +4684,7 @@ function renderBeneCertXSD(){
 ══════════════════════════════════════ */
 function renderBeneCertSK(){
   const bk=S.booking;
+  blank246('panel-bene',['bl']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const invoiceNo=bk.cr49f_invoice_no;
   const etd=getEtd(bk);
   const etdStr=fmtDateEn(etd);
@@ -4737,6 +4761,7 @@ function fmtDateSent(iso){
 ══════════════════════════════════════ */
 function renderCopyOfMail(){
   const bk=S.booking;
+  blank246('panel-mail',['bl','pol']);   // v4.32 (R99ZG · M-246): COMPASS 未入力 = 黄 1 行
   const invoiceNo=bk.cr49f_invoice_no;
   const issuanceDate=fmtDateEn(getEtd(bk));
   const blDateTime=makeEmailSentTime(bk);
@@ -6391,11 +6416,11 @@ async function d03aRun(o){
         d03aTextLayerLines(pdf,pg,PW*(1-K)/2,PW*K);   // 見えない文字の層 (検索 · コピー用 · 見た目は画像のまま) — v4.18: 行ごと · 本当の空白入り
       }
     }finally{ restore(); }
-    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.31 自動モード · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:S.invoiceNo+'_IV_PL_SI', creator:'D-03 v4.32 自動モード · ✦ Powered by LEENAI Automation System'});
     const buf=pdf.output('arraybuffer');
     const u8=new Uint8Array(buf);
     const nw=S.containers.reduce((a,c)=>a+(c.crcf9_n_w||0),0);
-    return {ok:true, version:'4.31', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
+    return {ok:true, version:'4.32', iv:S.invoiceNo, file:S.invoiceNo+'_IV_PL_SI.pdf', pages:pages.length, pdf_b64:d03aB64(u8), bytes:u8.length, sha256:await d03aSha256(buf),
       picks:P, warnings:W, si_avail:avail,
       info:{buyer_id:(S.saleContract||{})._cr49f_buyer_id_value||'', consignee:d03aCompany(siIv.crcf9_consignee), terms:(S.saleContract||{}).cr49f_terms_conditions||'',
             lc:hasLc, region_pod:regionPod, n_ct:S.containers.length, nw_kg:nw,
@@ -6526,7 +6551,7 @@ async function fdDataAutoSave(){
       pdf.addImage(cv.toDataURL('image/jpeg',0.88),'JPEG',ox,0,w,h,undefined,'FAST');
       d03aTextLayer(pdf,pg,ox,w);
     }
-    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.31 · ✦ Powered by LEENAI Automation System'});
+    pdf.setProperties({title:iv+'_FD_DATA', subject:'FD DATA (D-03)', creator:'D-03 v4.32 · ✦ Powered by LEENAI Automation System'});
     const body=pdf.output('arraybuffer');
     // v4.15 (D2): その Invoice フォルダの最新 FD_DATA と 文字の層が同じなら 保存しない (ページを開き直しても)
     const last=fdDataLatest(iv,items);
@@ -6726,11 +6751,11 @@ function d03eMark(text){
 function d03EmbedBoot(){
   startTool();
   const iv=D03_EMBED.iv, P=D03_EMBED.parent;
-  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.31'}})); }catch(e){} };
+  const tell=what=>{ try{ P.dispatchEvent(new P.CustomEvent('d03-generated',{detail:{iv:String(S.invoiceNo||iv).trim().toUpperCase(), what:what, version:'4.32'}})); }catch(e){} };
   const wrap=(name,what)=>{ const f=window[name]; if(typeof f!=='function') return;
     window[name]=function(){ const r=f.apply(this,arguments); Promise.resolve(r).then(()=>setTimeout(()=>tell(what),0),()=>{}); return r; }; };
   wrap('renderAllDocs','tsukan'); wrap('buildAll','fd');
-  window.D03EMBED={version:'4.31', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
+  window.D03EMBED={version:'4.32', iv:iv, docs:d03eDocs, mark:d03eMark, importer:function(){ return (typeof S!=='undefined'&&S&&S.importer)||''; }};
   ['invoiceInput','ivInput'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=iv; });
   setTimeout(()=>{ try{ searchInvoice(); }catch(e){} try{ loadInvoice(iv); }catch(e){} },0);   // 読むだけ (COMPASS GET) · 生成は担当が押す
 }
@@ -6738,7 +6763,7 @@ function d03AutoBoot(){
   const u=LEENAI.user||{};
   S.signerName=u.email?(SIGNER_MAP[String(u.email).toLowerCase()]||'PARK'):'PARK';
   let chain=Promise.resolve();
-  window.D03AUTO={version:'4.31', ready:Promise.resolve(true),
+  window.D03AUTO={version:'4.32', ready:Promise.resolve(true),
     run:function(o){ const p=chain.then(()=>d03aRun(o)); chain=p.catch(()=>{}); return p; }};   // 1 件ずつ順番に
 }
 
